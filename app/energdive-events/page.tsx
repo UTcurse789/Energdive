@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
-import { motion } from "framer-motion";
-import { ArrowUpRight, CalendarDays, ExternalLink, MapPin, Sparkles } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowUpRight, CalendarDays, MapPin, Sparkles } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { cn } from "@/lib/utils";
 
@@ -15,6 +15,8 @@ type CalendarItem = {
   title: string;
   format: string;
   location: string;
+  description: string;
+  imageUrl: string;
   href: string;
   occurrence: "upcoming" | "past";
 };
@@ -51,7 +53,7 @@ const EVENT_PORTFOLIO = [
   {
     number: "02",
     title: "Bharat Electricity | Solar Expo",
-    logoUrl: "/events/bharat-electricity-solar-expo.png",
+    logoUrl: "/events/bharat-electricity-solar-expo-new.png",
     format: "Two-Day Exhibition & Conference",
     statement: "Showcasing Innovation. Connecting Markets. Driving Solar Growth.",
     paragraphs: [
@@ -66,12 +68,30 @@ const EVENT_PORTFOLIO = [
   },
 ] as const;
 
-function PortfolioSeries({ item }: { item: (typeof EVENT_PORTFOLIO)[number] }) {
+function MobileEditions({ series, occurrence }: { series: EventSeries; occurrence: Occurrence }) {
+  const events = series.calendar.filter((event) => event.occurrence === occurrence);
+  if (events.length === 0) return null;
+
+  return (
+    <div className="mt-10 border-t border-zinc-200 pt-7 md:hidden">
+      <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[.18em] text-zinc-950"><CalendarDays size={15} style={{ color: series.accent }} /> {occurrence} edition</div>
+      <div className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200">
+        {events.map((event) => <a key={event.id} href={event.href} target="_blank" rel="noreferrer" className="grid grid-cols-[44px_minmax(0,1fr)_72px] gap-3 py-4">
+          <div className="text-center"><div className="text-2xl font-black leading-none tracking-tighter">{event.day}</div><div className="mt-1 text-[9px] font-black tracking-[.14em] text-zinc-500">{event.month}</div><div className="text-[8px] font-bold text-zinc-400">{event.year}</div></div>
+          <div className="min-w-0"><h4 className="text-sm font-bold leading-tight text-zinc-950">{event.title}</h4><div className="mt-2 flex flex-wrap items-center gap-2"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[8px] font-black uppercase tracking-[.1em] text-zinc-500">{event.format}</span><span className="flex items-center gap-1 text-[10px] text-zinc-500"><MapPin size={11} style={{ color: series.accent }} />{event.location}</span></div>{event.description && <p className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-zinc-500">{event.description}</p>}<span className="mt-3 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-[.13em] text-zinc-700">Visit website <ArrowUpRight size={12} /></span></div>
+          {event.imageUrl && <div className="relative self-center aspect-[4/5] overflow-hidden rounded-md bg-zinc-100"><Image src={event.imageUrl} alt="" fill sizes="72px" className="object-contain" /></div>}
+        </a>)}
+      </div>
+    </div>
+  );
+}
+
+function PortfolioSeries({ item, series, occurrence }: { item: (typeof EVENT_PORTFOLIO)[number]; series?: EventSeries; occurrence: Occurrence }) {
   return (
     <article className="grid gap-9 border-t border-zinc-200 py-10 lg:grid-cols-[.72fr_1.28fr] lg:gap-16 lg:py-14">
       <div>
-        <div className="relative mb-7 h-28 overflow-hidden rounded-xl bg-[#031124]">
-          <Image src={item.logoUrl} alt={`${item.title} logo`} fill sizes="(min-width: 1024px) 30vw, 100vw" className="object-contain p-3" />
+        <div className="relative mb-7 h-44 overflow-hidden rounded-xl bg-[#031124] sm:h-48">
+          <Image src={item.logoUrl} alt={`${item.title} logo`} fill sizes="(min-width: 1024px) 30vw, 100vw" className={cn("object-contain", item.number === "02" ? "scale-[1.5]" : "scale-[1.3]")} />
         </div>
         <p className="text-[11px] font-black uppercase tracking-[.18em]" style={{ color: item.accent }}>{item.format}</p>
         <h3 className="mt-3 text-3xl font-black uppercase leading-[.94] tracking-[-.055em] text-zinc-950 sm:text-4xl">{item.title}</h3>
@@ -86,6 +106,7 @@ function PortfolioSeries({ item }: { item: (typeof EVENT_PORTFOLIO)[number] }) {
         </div>
         <div className="mt-6 border-l-2 border-zinc-950 pl-5"><h4 className="text-[11px] font-black uppercase tracking-[.16em] text-zinc-950">Who should participate?</h4><p className="mt-3 text-sm leading-relaxed text-zinc-600">{item.audience}</p></div>
       </div>
+      {series && <MobileEditions series={series} occurrence={occurrence} />}
     </article>
   );
 }
@@ -94,11 +115,12 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
   const events = series.calendar.filter((event) => event.occurrence === occurrence);
   const normalizedTitle = series.title.toLowerCase();
   const fallbackLogo = normalizedTitle.includes("expo")
-    ? "/events/bharat-electricity-solar-expo.png"
+    ? "/events/bharat-electricity-solar-expo-new.png"
     : normalizedTitle.includes("conclave")
       ? "/events/bharat-electricity-solar-storage-conclave.png"
       : "";
   const logoUrl = series.logoUrl || fallbackLogo;
+  const isExpo = normalizedTitle.includes("expo");
   return (
     <motion.article
       initial={{ opacity: 0, y: 16 }}
@@ -107,12 +129,9 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
       className="overflow-hidden rounded-[1.75rem] border border-zinc-200 bg-white shadow-sm"
     >
       <div className="border-b border-zinc-200 p-6 sm:p-8">
-        {logoUrl && <div className="relative h-32 overflow-hidden rounded-xl bg-[#031124] sm:h-36"><Image src={logoUrl} alt={`${series.title} logo`} fill sizes="(min-width: 768px) 42vw, 100vw" className="object-contain p-3" /></div>}
+        {logoUrl && <div className="relative h-32 overflow-hidden rounded-xl bg-[#031124] sm:h-36"><Image src={logoUrl} alt={`${series.title} logo`} fill sizes="(min-width: 768px) 42vw, 100vw" className={cn("object-contain", isExpo ? "scale-[1.55]" : "scale-[1.28]")} /></div>}
         <h2 className="mt-5 text-2xl font-black uppercase tracking-[-0.04em] text-zinc-950 sm:text-3xl">{series.title}</h2>
         <p className="mt-4 max-w-xl text-sm leading-relaxed text-zinc-600">{series.description}</p>
-        <a href={series.calendar[0]?.href} target="_blank" rel="noreferrer" className="mt-6 inline-flex items-center gap-2 text-xs font-black uppercase tracking-[0.16em] transition-colors hover:text-[#00A651]">
-          Visit event website <ExternalLink size={14} />
-        </a>
       </div>
 
       <div className="p-6 sm:p-8">
@@ -131,7 +150,7 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
               initial={{ opacity: 0, x: 12 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: index * 0.06 }}
-              className="group grid grid-cols-[48px_1fr_auto] gap-3 py-5 sm:grid-cols-[62px_1fr_auto] sm:gap-4"
+              className={cn("group grid gap-3 py-5 sm:gap-4", event.imageUrl ? "grid-cols-[48px_minmax(0,1fr)_92px] sm:grid-cols-[62px_minmax(0,1fr)_112px]" : "grid-cols-[48px_minmax(0,1fr)] sm:grid-cols-[62px_minmax(0,1fr)]")}
             >
               <div className="text-center">
                 <div className="text-3xl font-black leading-none tracking-tighter">{event.day}</div>
@@ -141,11 +160,12 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
               <div className="min-w-0 self-center">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <h3 className="text-sm font-bold tracking-tight transition-colors group-hover:text-[#00A651] sm:text-base">{event.title}</h3>
-                  <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-zinc-500">{event.format}</span>
                 </div>
-                <div className="mt-2 flex items-center gap-1.5 text-xs text-zinc-500"><MapPin size={13} style={{ color: series.accent }} />{event.location}</div>
+                <div className="mt-2 flex flex-wrap items-center gap-2"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-zinc-500">{event.format}</span><span className="flex items-center gap-1 text-xs text-zinc-500"><MapPin size={13} style={{ color: series.accent }} />{event.location}</span></div>
+                {event.description && <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-zinc-500">{event.description}</p>}
+                <span className="mt-3 inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[.14em] text-zinc-700 transition-colors group-hover:text-[#00A651]">Visit website <ArrowUpRight size={13} /></span>
               </div>
-              <span className="self-center rounded-full border border-zinc-200 p-2.5 text-zinc-500 transition-all group-hover:border-zinc-950 group-hover:bg-zinc-950 group-hover:text-white"><ArrowUpRight size={17} /></span>
+              {event.imageUrl && <div className="relative self-center aspect-[4/5] overflow-hidden rounded-lg bg-zinc-100"><Image src={event.imageUrl} alt="" fill sizes="112px" className="object-contain transition-transform duration-500 group-hover:scale-105" /></div>}
             </motion.a>
           ))}
           {events.length === 0 && <p className="py-8 text-sm text-zinc-500">No {occurrence} dates in this series yet.</p>}
@@ -159,6 +179,7 @@ export default function EnergdiveEventsPage() {
   const [occurrence, setOccurrence] = useState<Occurrence>("upcoming");
   const [series, setSeries] = useState<EventSeries[]>([]);
   const [loading, setLoading] = useState(true);
+  const [heroSlide, setHeroSlide] = useState(0);
 
   useEffect(() => {
     async function loadSeries() {
@@ -177,6 +198,11 @@ export default function EnergdiveEventsPage() {
     loadSeries();
   }, []);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setHeroSlide((current) => (current + 1) % EVENT_PORTFOLIO.length), 4500);
+    return () => window.clearInterval(timer);
+  }, []);
+
   // A series only appears when it has at least one event. This also means a
   // future Event 2 stays hidden until its first CMS event is published.
   const visibleSeries = series.filter((item) => item.calendar.length > 0);
@@ -191,21 +217,34 @@ export default function EnergdiveEventsPage() {
       <Header />
       <main>
         <section className="relative overflow-hidden border-b border-zinc-200 bg-[#f1f0e9] px-6 py-[4.5rem] sm:px-10 sm:py-24 lg:px-16 lg:py-28">
-          <div className="relative mx-auto max-w-6xl">
-            <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[.24em] text-zinc-600"><Sparkles size={14} /> ENERGDIVE events</div>
-            <h1 className="mt-7 max-w-6xl text-4xl font-black uppercase leading-[.88] tracking-[-.065em] text-zinc-950 sm:text-6xl lg:text-7xl">
-              Connecting energy<br />markets. Enabling<br /><span className="text-[#008b45]">industry growth.</span>
-            </h1>
-            <p className="mt-8 max-w-5xl text-base leading-relaxed text-zinc-600 sm:text-lg">ENERGDIVE organises industry-focused exhibitions, conferences and regional conclaves across India, bringing together policymakers, businesses, technology providers, investors and industry leaders to explore opportunities, exchange knowledge and accelerate the energy transition.</p>
+          <div className="relative mx-auto grid max-w-6xl gap-10 lg:grid-cols-[1.25fr_.75fr] lg:items-center lg:gap-14">
+            <div>
+              <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[.24em] text-zinc-600"><Sparkles size={14} /> ENERGDIVE events</div>
+              <h1 className="mt-7 text-3xl font-black uppercase leading-[.9] tracking-[-.06em] text-zinc-950 sm:text-4xl lg:text-5xl">
+                Connecting energy markets.<br />Enabling<br /><span className="text-[#008b45]">industry growth.</span>
+              </h1>
+              <p className="mt-8 max-w-3xl text-base leading-relaxed text-zinc-600 sm:text-lg">ENERGDIVE organises industry-focused exhibitions, conferences and regional conclaves across India, bringing together policymakers, businesses, technology providers, investors and industry leaders to explore opportunities, exchange knowledge and accelerate the energy transition.</p>
+            </div>
+            <div className="relative overflow-hidden rounded-[1.5rem] bg-[#031124] p-4 shadow-xl shadow-zinc-950/10 sm:p-5">
+              <div className="relative h-60 overflow-hidden rounded-[1rem] sm:h-72 lg:h-80">
+                <AnimatePresence mode="wait">
+                  <motion.div key={EVENT_PORTFOLIO[heroSlide].number} initial={{ opacity: 0, x: 28 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -28 }} transition={{ duration: 0.4 }} className="absolute inset-0">
+                    <Image src={EVENT_PORTFOLIO[heroSlide].logoUrl} alt={`${EVENT_PORTFOLIO[heroSlide].title} logo`} fill sizes="(min-width: 1024px) 32vw, 100vw" className={cn("object-contain", EVENT_PORTFOLIO[heroSlide].number === "02" ? "scale-[1.45]" : "scale-[1.18]")} />
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-4 px-1"><div><p className="text-[9px] font-black uppercase tracking-[.16em] text-[#56da9a]">{EVENT_PORTFOLIO[heroSlide].format}</p><p className="mt-1 text-sm font-black uppercase tracking-tight text-white">{EVENT_PORTFOLIO[heroSlide].title}</p></div><div className="flex gap-1.5">{EVENT_PORTFOLIO.map((item, index) => <button key={item.number} type="button" onClick={() => setHeroSlide(index)} aria-label={`Show ${item.title}`} className={cn("h-2 rounded-full transition-all", index === heroSlide ? "w-6 bg-[#56da9a]" : "w-2 bg-white/35 hover:bg-white/70")} />)}</div></div>
+            </div>
           </div>
         </section>
 
         <section className="mx-auto max-w-7xl px-6 pt-12 sm:px-10 sm:pt-16 lg:px-16 lg:pt-[4.5rem]">
           <div className="max-w-3xl pb-7"><p className="text-[10px] font-black uppercase tracking-[.2em] text-[#00A651]">Our event series</p><h2 className="mt-3 text-4xl font-black uppercase tracking-[-.055em] text-zinc-950 sm:text-5xl">National reach.<br />Local relevance.</h2><p className="mt-5 text-base leading-relaxed text-zinc-600">ENERGDIVE&apos;s event portfolio comprises two complementary formats, each designed to address different levels of industry engagement and market development.</p></div>
-          {EVENT_PORTFOLIO.map((item) => <PortfolioSeries key={item.number} item={item} />)}
+          <div className="mb-8 flex w-fit rounded-full bg-zinc-100 p-1 md:hidden">{(["upcoming", "past"] as Occurrence[]).map((tab) => { const isUnavailable = tab === "past" && !hasPastEvents; return <button key={tab} type="button" disabled={isUnavailable} onClick={() => setOccurrence(tab)} className={cn("rounded-full px-4 py-2 text-[9px] font-black uppercase tracking-[.14em] transition-all", occurrence === tab ? "bg-zinc-950 text-white shadow-sm" : "text-zinc-500", isUnavailable && "cursor-not-allowed text-zinc-300")}>{tab === "upcoming" ? "Upcoming" : "Past events"}</button>; })}</div>
+          {EVENT_PORTFOLIO.map((item, index) => <PortfolioSeries key={item.number} item={item} series={visibleSeries[index]} occurrence={occurrence} />)}
         </section>
 
-        <section id="event-calendar" className="mx-auto max-w-7xl px-6 pb-4 pt-8 sm:px-10 sm:pt-12 lg:px-16 lg:pt-[4.5rem]">
+        <section id="event-calendar" className="mx-auto hidden max-w-7xl px-6 pb-4 pt-8 sm:px-10 sm:pt-12 md:block lg:px-16 lg:pt-[4.5rem]">
           <div className="flex flex-col gap-6 border-b border-zinc-200 pb-7 sm:flex-row sm:items-end sm:justify-between">
             <div><p className="text-[10px] font-black uppercase tracking-[.2em] text-[#00A651]">Explore editions</p><h2 className="mt-3 text-4xl font-black uppercase tracking-[-.055em] text-zinc-950 sm:text-5xl">Upcoming events.</h2></div>
             <div className="flex w-fit rounded-full bg-zinc-100 p-1">
@@ -219,7 +258,7 @@ export default function EnergdiveEventsPage() {
           </div>
         </section>
 
-        <section className="mx-auto grid max-w-7xl gap-6 px-6 pb-12 pt-8 sm:px-10 sm:pb-16 sm:pt-10 md:grid-cols-2 lg:px-16 lg:pb-[4.5rem]">
+        <section className="mx-auto hidden max-w-7xl gap-6 px-6 pb-12 pt-8 sm:px-10 sm:pb-16 sm:pt-10 md:grid md:grid-cols-2 lg:px-16 lg:pb-[4.5rem]">
           {loading && <p className="py-12 text-sm text-zinc-500">Loading event calendar…</p>}
           {!loading && visibleSeries.map((item) => <EventSeriesCard key={`${item.id}-${occurrence}`} series={item} occurrence={occurrence} />)}
           {!loading && visibleSeries.length === 0 && <p className="py-12 text-sm text-zinc-500">No event series have been published yet.</p>}
