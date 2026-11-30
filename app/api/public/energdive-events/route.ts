@@ -90,9 +90,12 @@ export async function GET() {
     const series = seriesEntries.map((entry) => {
       const linkedFromSeries = relatedEntries(value(entry, "events", "energdiveEvents", "energdive_events"));
       const seriesId = idOf(entry);
-      const linkedEvents = linkedFromSeries.length > 0
+      const relatedEvents = linkedFromSeries.length > 0
         ? linkedFromSeries
         : events.filter((event) => relatedEntries(value(event, "eventSeries", "event_series", "series")).some((relation) => idOf(relation) === seriesId));
+      // The direct events endpoint contains full media and rich-text fields;
+      // prefer it when enriching an event obtained from the series relation.
+      const linkedEvents = relatedEvents.map((event) => events.find((candidate) => idOf(candidate) === idOf(event)) || event);
 
       return {
         id: seriesId,
@@ -108,6 +111,8 @@ export async function GET() {
           ...dateParts(value(event, "date")),
           format: String(value(event, "format") || "In person"),
           location: String(value(event, "location", "venue") || ""),
+          description: text(value(event, "description")),
+          imageUrl: mediaUrl(value(event, "image")),
           href: String(value(event, "url") || ""),
           occurrence: value(event, "occurrence") === "past" ? "past" : "upcoming",
           displayOrder: Number(value(event, "displayOrder", "display_order") || 0),
