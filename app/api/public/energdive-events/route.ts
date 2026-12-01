@@ -108,6 +108,8 @@ export async function GET() {
         calendar: linkedEvents.map((event) => ({
           id: idOf(event),
           title: String(value(event, "title") || "Untitled event"),
+          date: String(value(event, "date") || ""),
+          time: String(value(event, "time") || ""),
           ...dateParts(value(event, "date")),
           format: String(value(event, "format") || "In person"),
           location: String(value(event, "location", "venue") || ""),
