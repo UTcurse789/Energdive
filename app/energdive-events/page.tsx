@@ -5,10 +5,13 @@ import Image from "next/image";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUpRight, CalendarDays, MapPin, Sparkles } from "lucide-react";
 import { Header } from "@/components/layout/header";
+import { EnergdiveCalendarButton, EnergdiveCalendarSubscribeButton } from "@/components/energdive-events/calendar-button";
 import { cn } from "@/lib/utils";
 
 type CalendarItem = {
   id: string;
+  date: string;
+  time: string;
   day: string;
   month: string;
   year: string;
@@ -32,6 +35,7 @@ type EventSeries = {
   logoUrl?: string;
   calendar: CalendarItem[];
 };
+
 
 const EVENT_PORTFOLIO = [
   {
@@ -76,11 +80,11 @@ function MobileEditions({ series, occurrence }: { series: EventSeries; occurrenc
     <div className="mt-10 border-t border-zinc-200 pt-7 md:hidden">
       <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[.18em] text-zinc-950"><CalendarDays size={15} style={{ color: series.accent }} /> {occurrence} edition</div>
       <div className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200">
-        {events.map((event) => <a key={event.id} href={event.href} target="_blank" rel="noreferrer" className="grid grid-cols-[44px_minmax(0,1fr)_72px] gap-3 py-4">
+        {events.map((event) => <div key={event.id} className="grid grid-cols-[44px_minmax(0,1fr)_72px] gap-3 py-4">
           <div className="text-center"><div className="text-2xl font-black leading-none tracking-tighter">{event.day}</div><div className="mt-1 text-[9px] font-black tracking-[.14em] text-zinc-500">{event.month}</div><div className="text-[8px] font-bold text-zinc-400">{event.year}</div></div>
-          <div className="min-w-0"><h4 className="text-sm font-bold leading-tight text-zinc-950">{event.title}</h4><div className="mt-2 flex flex-wrap items-center gap-2"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[8px] font-black uppercase tracking-[.1em] text-zinc-500">{event.format}</span><span className="flex items-center gap-1 text-[10px] text-zinc-500"><MapPin size={11} style={{ color: series.accent }} />{event.location}</span></div>{event.description && <p className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-zinc-500">{event.description}</p>}<span className="mt-3 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-[.13em] text-zinc-700">Visit website <ArrowUpRight size={12} /></span></div>
+          <div className="min-w-0"><a href={event.href} target="_blank" rel="noreferrer" className="text-sm font-bold leading-tight text-zinc-950 hover:text-[#00A651]">{event.title}</a><div className="mt-2 flex flex-wrap items-center gap-2"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[8px] font-black uppercase tracking-[.1em] text-zinc-500">{event.format}</span><span className="flex items-center gap-1 text-[10px] text-zinc-500"><MapPin size={11} style={{ color: series.accent }} />{event.location}</span></div>{event.description && <p className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-zinc-500">{event.description}</p>}<div className="mt-3 flex flex-wrap items-center gap-3"><a href={event.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-[.13em] text-zinc-700">Visit website <ArrowUpRight size={12} /></a><EnergdiveCalendarButton {...event} /></div></div>
           {event.imageUrl && <div className="relative self-center aspect-[4/5] overflow-hidden rounded-md bg-zinc-100"><Image src={event.imageUrl} alt="" fill sizes="72px" className="object-contain" /></div>}
-        </a>)}
+        </div>)}
       </div>
     </div>
   );
@@ -142,11 +146,8 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
         </div>
         <div className="divide-y divide-zinc-200">
           {events.map((event, index) => (
-            <motion.a
+            <motion.div
               key={event.href}
-              href={event.href}
-              target="_blank"
-              rel="noreferrer"
               initial={{ opacity: 0, x: 12 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: index * 0.06 }}
@@ -159,14 +160,14 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
               </div>
               <div className="min-w-0 self-center">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <h3 className="text-sm font-bold tracking-tight transition-colors group-hover:text-[#00A651] sm:text-base">{event.title}</h3>
+                  <a href={event.href} target="_blank" rel="noreferrer" className="text-sm font-bold tracking-tight transition-colors hover:text-[#00A651] sm:text-base">{event.title}</a>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-zinc-500">{event.format}</span><span className="flex items-center gap-1 text-xs text-zinc-500"><MapPin size={13} style={{ color: series.accent }} />{event.location}</span></div>
                 {event.description && <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-zinc-500">{event.description}</p>}
-                <span className="mt-3 inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[.14em] text-zinc-700 transition-colors group-hover:text-[#00A651]">Visit website <ArrowUpRight size={13} /></span>
+                <div className="mt-3 flex flex-wrap items-center gap-3"><a href={event.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[.14em] text-zinc-700 transition-colors hover:text-[#00A651]">Visit website <ArrowUpRight size={13} /></a><EnergdiveCalendarButton {...event} /></div>
               </div>
               {event.imageUrl && <div className="relative self-center aspect-[4/5] overflow-hidden rounded-lg bg-zinc-100"><Image src={event.imageUrl} alt="" fill sizes="112px" className="object-contain transition-transform duration-500 group-hover:scale-105" /></div>}
-            </motion.a>
+            </motion.div>
           ))}
           {events.length === 0 && <p className="py-8 text-sm text-zinc-500">No {occurrence} dates in this series yet.</p>}
         </div>
@@ -240,13 +241,14 @@ export default function EnergdiveEventsPage() {
 
         <section className="mx-auto max-w-7xl px-6 pt-12 sm:px-10 sm:pt-16 lg:px-16 lg:pt-[4.5rem]">
           <div className="max-w-3xl pb-7"><p className="text-[10px] font-black uppercase tracking-[.2em] text-[#00A651]">Our event series</p><h2 className="mt-3 text-4xl font-black uppercase tracking-[-.055em] text-zinc-950 sm:text-5xl">National reach.<br />Local relevance.</h2><p className="mt-5 text-base leading-relaxed text-zinc-600">ENERGDIVE&apos;s event portfolio comprises two complementary formats, each designed to address different levels of industry engagement and market development.</p></div>
-          <div className="mb-8 flex w-fit rounded-full bg-zinc-100 p-1 md:hidden">{(["upcoming", "past"] as Occurrence[]).map((tab) => { const isUnavailable = tab === "past" && !hasPastEvents; return <button key={tab} type="button" disabled={isUnavailable} onClick={() => setOccurrence(tab)} className={cn("rounded-full px-4 py-2 text-[9px] font-black uppercase tracking-[.14em] transition-all", occurrence === tab ? "bg-zinc-950 text-white shadow-sm" : "text-zinc-500", isUnavailable && "cursor-not-allowed text-zinc-300")}>{tab === "upcoming" ? "Upcoming" : "Past events"}</button>; })}</div>
+          <div className="mb-8 flex flex-wrap items-center gap-3 md:hidden"><div className="flex w-fit rounded-full bg-zinc-100 p-1">{(["upcoming", "past"] as Occurrence[]).map((tab) => { const isUnavailable = tab === "past" && !hasPastEvents; return <button key={tab} type="button" disabled={isUnavailable} onClick={() => setOccurrence(tab)} className={cn("rounded-full px-4 py-2 text-[9px] font-black uppercase tracking-[.14em] transition-all", occurrence === tab ? "bg-zinc-950 text-white shadow-sm" : "text-zinc-500", isUnavailable && "cursor-not-allowed text-zinc-300")}>{tab === "upcoming" ? "Upcoming" : "Past events"}</button>; })}</div><EnergdiveCalendarSubscribeButton /></div>
           {EVENT_PORTFOLIO.map((item, index) => <PortfolioSeries key={item.number} item={item} series={visibleSeries[index]} occurrence={occurrence} />)}
         </section>
 
         <section id="event-calendar" className="mx-auto hidden max-w-7xl px-6 pb-4 pt-8 sm:px-10 sm:pt-12 md:block lg:px-16 lg:pt-[4.5rem]">
           <div className="flex flex-col gap-6 border-b border-zinc-200 pb-7 sm:flex-row sm:items-end sm:justify-between">
             <div><p className="text-[10px] font-black uppercase tracking-[.2em] text-[#00A651]">Explore editions</p><h2 className="mt-3 text-4xl font-black uppercase tracking-[-.055em] text-zinc-950 sm:text-5xl">Upcoming events.</h2></div>
+            <span className="mr-auto sm:mr-0"><EnergdiveCalendarSubscribeButton /></span>
             <div className="flex w-fit rounded-full bg-zinc-100 p-1">
             {(["upcoming", "past"] as Occurrence[]).map((tab) => {
               const isUnavailable = tab === "past" && !hasPastEvents;
