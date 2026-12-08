@@ -227,7 +227,7 @@ const TEMPLATES: Record<number, (firstName: string, magicLink: string, declineLi
 };
 
 export async function sendReminderEmail(params: ReminderEmailParams): Promise<boolean> {
-    if (!BREVO_API_KEY) {
+    if (emailService.getProviderName() === "brevo" && !BREVO_API_KEY) {
         console.error("[REMINDER] BREVO_API_KEY not set — skipping");
         return false;
     }

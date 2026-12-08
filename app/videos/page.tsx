@@ -32,6 +32,8 @@ interface StrapiVideo {
     slug: string;
     Excerpt?: string;
     youtubeId?: string;
+    date?: string;
+    publishedAt?: string;
     thumbnail?: { url?: string | null } | null;
     sectors?: Array<{ name?: string | null }> | null;
     author?: {
@@ -87,29 +89,33 @@ export default function VideosPage() {
                     page++;
                 } while (page <= pageCount);
 
-                const mappedData: Video[] = allData.map((item) => {
-                    // Fallback: If Strapi thumbnail is null, use YouTube's image service
-                    const thumbUrl = item.thumbnail?.url
-                        ? strapiImageUrl(item.thumbnail.url)
-                        : `https://img.youtube.com/vi/${item.youtubeId}/maxresdefault.jpg`;
+                const mappedData: Video[] = allData
+                    .filter((item): item is StrapiVideo & { youtubeId: string } =>
+                        typeof item.youtubeId === "string" && item.youtubeId.trim().length > 0
+                    )
+                    .map((item) => {
+                        // Fallback: If Strapi thumbnail is null, use YouTube's image service
+                        const thumbUrl = item.thumbnail?.url
+                            ? strapiImageUrl(item.thumbnail.url)
+                            : `https://img.youtube.com/vi/${item.youtubeId}/maxresdefault.jpg`;
 
-                    return {
-                        id: item.id,
-                        title: item.title,
-                        slug: item.slug,
-                        excerpt: item.Excerpt || "",
-                        youtubeId: item.youtubeId,
-                        date: item.date,
-                        thumbnail: thumbUrl,
-                        category: item.sectors?.[0]?.name || "Energy",
-                        author: {
-                            name: item.author?.name || "Team ENERGDIVE",
-                            avatar: item.author?.avatar?.url
-                                ? strapiImageUrl(item.author.avatar.url)
-                                : "/images/avtar.png", // Start with a default avatar if none exists
-                        },
-                    };
-                });
+                        return {
+                            id: item.id,
+                            title: item.title,
+                            slug: item.slug,
+                            excerpt: item.Excerpt || "",
+                            youtubeId: item.youtubeId,
+                            date: item.date || item.publishedAt || "",
+                            thumbnail: thumbUrl,
+                            category: item.sectors?.[0]?.name || "Energy",
+                            author: {
+                                name: item.author?.name || "Team ENERGDIVE",
+                                avatar: item.author?.avatar?.url
+                                    ? strapiImageUrl(item.author.avatar.url)
+                                    : "/images/avtar.png",
+                            },
+                        };
+                    });
 
                 setVideos(mappedData);
             } catch (error) {
@@ -211,11 +217,10 @@ export default function VideosPage() {
                             <button
                                 key={cat}
                                 onClick={() => selectCategory(cat)}
-                                className={`shrink-0 whitespace-nowrap rounded-lg px-4 py-1.5 text-sm font-medium transition-all ${
-                                    activeCategory === cat
-                                        ? "bg-black text-white"
-                                        : "bg-gray-100 text-gray-800 hover:bg-gray-200"
-                                }`}
+                                className={`shrink-0 whitespace-nowrap rounded-lg px-4 py-1.5 text-sm font-medium transition-all ${activeCategory === cat
+                                    ? "bg-black text-white"
+                                    : "bg-gray-100 text-gray-800 hover:bg-gray-200"
+                                    }`}
                             >
                                 {cat}
                             </button>
@@ -293,11 +298,10 @@ export default function VideosPage() {
                                     type="button"
                                     onClick={() => setCurrentPage(page)}
                                     aria-current={currentPage === page ? "page" : undefined}
-                                    className={`h-9 min-w-9 rounded-lg px-3 text-sm font-medium transition-colors ${
-                                        currentPage === page
-                                            ? "bg-black text-white"
-                                            : "text-gray-700 hover:bg-gray-100"
-                                    }`}
+                                    className={`h-9 min-w-9 rounded-lg px-3 text-sm font-medium transition-colors ${currentPage === page
+                                        ? "bg-black text-white"
+                                        : "text-gray-700 hover:bg-gray-100"
+                                        }`}
                                 >
                                     {page}
                                 </button>

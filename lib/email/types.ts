@@ -7,6 +7,7 @@ export type EmailRecipient = {
 export type EmailAttachment = {
     name: string;
     content: string;
+    contentType?: string;
 };
 
 export type HostedTemplate = {
@@ -24,6 +25,8 @@ export type RecipientNamePolicy = "default" | "omit-when-absent";
 /** Controls parsing requirements for successful provider responses. */
 export type SuccessResponseMode = "json" | "accept-any-success";
 
+export type EmailProviderName = "brevo" | "ses";
+
 /**
  * Provider-neutral outbound transactional message.
  *
@@ -32,8 +35,12 @@ export type SuccessResponseMode = "json" | "accept-any-success";
 export type EmailMessage = {
     sender?: EmailRecipient;
     to: EmailRecipient[];
+    cc?: EmailRecipient[];
+    bcc?: EmailRecipient[];
+    replyTo?: EmailRecipient[];
     subject?: string;
     htmlContent?: string;
+    textContent?: string;
     attachments?: EmailAttachment[];
     tags?: string[];
     template?: HostedTemplate;
@@ -47,6 +54,37 @@ export type EmailSendResult = {
     /** The provider response, retained for integrations that need it. */
     raw: unknown;
 };
+
+export type EmailDeliveryCertainty = "not-accepted" | "unknown";
+
+export type EmailProviderErrorMetadata = {
+    /** HTTP status reported by the provider, when the adapter can verify it. */
+    httpStatus?: number;
+    /**
+     * Whether the adapter can prove the provider did not accept the message.
+     * Unknown outcomes must never be retried automatically.
+     */
+    deliveryCertainty?: EmailDeliveryCertainty;
+};
+
+/** Normalized provider failure for adapters that do not expose HTTP errors. */
+export class EmailProviderError extends Error {
+    constructor(
+        public readonly provider: string,
+        public readonly code: string,
+        message: string,
+        public readonly cause?: unknown,
+        metadata: EmailProviderErrorMetadata = {}
+    ) {
+        super(message);
+        this.name = "EmailProviderError";
+        this.httpStatus = metadata.httpStatus;
+        this.deliveryCertainty = metadata.deliveryCertainty;
+    }
+
+    public readonly httpStatus?: number;
+    public readonly deliveryCertainty?: EmailDeliveryCertainty;
+}
 
 export interface TransactionalEmailProvider {
     send(message: EmailMessage): Promise<EmailSendResult>;

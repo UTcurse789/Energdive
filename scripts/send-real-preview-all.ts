@@ -4,7 +4,7 @@ import { DIGEST_FORMAT_OPTIONS } from "../lib/digest-preferences";
 
 async function main() {
     const email = "utkarsh@encis.in";
-    const frequencies = ["daily", "weekly", "monthly"] as const;
+    const frequencies = ["daily", "weekly"] as const;
 
     for (const freq of frequencies) {
         console.log(`Sending real ${freq} preview email to ${email}...`);

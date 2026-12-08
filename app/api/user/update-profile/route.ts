@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { updateUserProfile } from "@/lib/queries/users";
 import syncUserToBrevo from "@/lib/brevoSync";
 import { getFullUserProfile } from "@/lib/getFullUserProfile";
+import { refreshNewsletterOnlyProfileInListmonk, syncRegisteredUserToListmonk } from "@/lib/listmonk";
 
 /**
  * POST /api/user/update-profile
@@ -51,8 +52,23 @@ export async function POST(req: Request) {
         try {
             const fullUser = await getFullUserProfile(userId);
             if (fullUser) {
-                await syncUserToBrevo(fullUser);
-                console.log("✅ Profile update synced to Brevo");
+                try {
+                    await syncUserToBrevo(fullUser);
+                    console.log("✅ Profile update synced to Brevo");
+                } catch (brevoErr) {
+                    console.error("❌ Brevo sync after profile update failed:", brevoErr);
+                }
+                try {
+                    const registeredSync = await syncRegisteredUserToListmonk(fullUser);
+                    // A profile edit may belong to an existing newsletter-only
+                    // contact. Refresh that record only when it did not meet
+                    // the registered-user eligibility gate.
+                    if (registeredSync === "skipped_ineligible") {
+                        await refreshNewsletterOnlyProfileInListmonk(fullUser);
+                    }
+                } catch (listmonkErr) {
+                    console.warn("[UPDATE_PROFILE] Listmonk sync failed (non-fatal):", listmonkErr instanceof Error ? listmonkErr.name : "unknown_error");
+                }
             }
         } catch (brevoErr) {
             console.error("❌ Brevo sync after profile update failed:", brevoErr);

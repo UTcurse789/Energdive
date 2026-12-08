@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import axios from "axios";
 import { query } from "@/lib/db";
+import { blocklistListmonkSubscriber } from "@/lib/listmonk";
 
 const BREVO_SUBSCRIBERS_LIST_ID = 7;
 const BREVO_UNSUBSCRIBERS_LIST_ID = 8;
@@ -36,6 +37,14 @@ export async function POST(req: Request) {
         // never leave queued local briefings eligible after an unsubscribe.
         await query(`UPDATE users SET content_digest_opted_out = true, updated_at = NOW() WHERE LOWER(email) = $1`, [email]);
         await query(`UPDATE subscribe_letterbox SET content_digest_opted_out = true, updated_at = NOW() WHERE LOWER(email) = $1`, [email]);
+
+        try {
+            await blocklistListmonkSubscriber(email);
+        } catch (listmonkErr) {
+            // Local suppression is authoritative. A Listmonk outage must not
+            // undo it or change the established Brevo behavior below.
+            console.warn("[unsubscribe] Listmonk blocklist failed (non-blocking):", listmonkErr instanceof Error ? listmonkErr.name : "unknown_error");
+        }
 
         await axios.put(
             `${BREVO_API}/${encodeURIComponent(email)}`,

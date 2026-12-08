@@ -27,7 +27,7 @@ export function harness(options = {}) {
     const state = {
         now: options.now || tuesday, contents: options.contents || news(), recipients: options.recipients || [subscriber()],
         contacts: options.contacts || [], blocked: new Set(), logs: [], editions: new Map(), featured: new Map(), deliveries: new Map(),
-        sent: [], smtpCalls: [], reads: [], queries: [], output: [], intervals: [], scheduledCalls: 0,
+        sent: [], smtpCalls: [], marketingProviders: [], reads: [], queries: [], output: [], intervals: [], scheduledCalls: 0,
         cmsReads: 0, publications: new Map(), smtpOutcomes: [...(options.smtpOutcomes || [])], ...options.state,
     };
     const fixedDate = new Proxy(Date, {
@@ -132,12 +132,48 @@ export function harness(options = {}) {
         if (url.pathname === "/api/events") return json({ data: options.events || [] });
         throw new Error(`Unexpected fetch: ${url}`);
     };
+    const offlineBrevoDelivery = async (provider, message) => {
+        state.marketingProviders.push(provider);
+        assert.equal(provider, "brevo");
+        const payload = {
+            sender: message.sender,
+            to: message.to,
+            subject: message.subject,
+            htmlContent: message.htmlContent,
+            ...(message.attachments?.length ? { attachment: message.attachments } : {}),
+            ...(message.tags?.length ? { tags: message.tags } : {}),
+        };
+        state.smtpCalls.push(payload);
+        const outcome = state.smtpOutcomes.shift();
+        // The worker runs in a separate VM realm, so expose provider failures
+        // through String(error) exactly as the adapter's message contract.
+        if (outcome === "timeout") throw { toString: () => "socket timeout after provider acceptance unknown" };
+        if (outcome && typeof outcome === "object") {
+            throw {
+                provider: outcome.provider || "brevo",
+                code: outcome.code || "mock_error",
+                deliveryCertainty: outcome.deliveryCertainty,
+                toString: () => outcome.message || "mock provider failure",
+            };
+        }
+        if (outcome) throw { toString: () => `Brevo API ${outcome}: offline rejection` };
+        state.sent.push(message);
+        return { provider: "brevo", messageId: `offline-${state.sent.length}`, raw: {} };
+    };
+    const offlineEmailService = {
+        sendWithProvider: offlineBrevoDelivery,
+        send: message => offlineBrevoDelivery("brevo", message),
+    };
     const mocks = {
         "lib/db": { query: options.query || query },
         "lib/api/getAdvertisements": { getAdvertisements: async () => { options.onRender?.(state); return []; }, getAdImageUrl: () => null },
         "lib/api/getLatestIssue": { getLatestIssue: async () => null },
         "lib/energjob-public": { loadPublicEnergJobs: async () => [] },
         "lib/_card-template": {}, "lib/membership-pdf": {},
+        // The briefing worker must use the explicit marketing path. Keep this
+        // offline mock at the routing boundary so the VM never loads the AWS SDK.
+        "lib/email/email-service": { emailService: offlineEmailService },
+        "lib/email/index": { emailService: offlineEmailService },
         "lib/cron-jobs": { processAbandonedCartDrip: async () => {}, processWeeklyReminders: async () => {}, processContentPreferenceDigests: async () => { state.scheduledCalls++; return { success: true }; } },
         "lib/daily-signup-report": { sendDailySignupReport: async () => {} },
     };

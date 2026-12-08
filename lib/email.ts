@@ -18,6 +18,7 @@ import { getAdvertisements, getAdImageUrl } from "./api/getAdvertisements";
 import { normalizeBriefingFirstName } from "./daily-briefing-rules";
 import { consumeBriefingPermit } from "./briefing-dispatch-permit";
 import { emailService } from "./email/index";
+import { marketingEmailService } from "./email/marketing-email-service";
 
 interface SendEmailOptions {
     to: string;
@@ -196,13 +197,43 @@ export async function sendEmail(options: SendEmailOptions): Promise<void> {
         if (!result.sent) throw new Error(`Briefing skipped: ${result.reason || result.results[0]?.reason || "unsubscribed_or_inactive"}`);
         return;
     }
-    if (!BREVO_API_KEY) {
+    if (emailService.getProviderName() === "brevo" && !BREVO_API_KEY) {
         if (options.tags?.includes("preference-digest")) throw new Error("BREVO_API_KEY is not configured");
         console.error("[EMAIL] BREVO_API_KEY is not set — skipping email send");
         return;
     }
 
     const result = await emailService.send({
+        sender: options.sender || { name: FROM_NAME, email: FROM_EMAIL },
+        to: [{ email: options.to, name: options.toName || options.to }],
+        subject: options.subject,
+        htmlContent: options.htmlContent,
+        attachments: options.attachment,
+        tags: options.tags,
+    });
+    console.log(
+        `[EMAIL] Sent "${options.subject}" to ${options.to}${result.messageId ? ` (${result.messageId})` : ""
+        }`
+    );
+}
+
+/**
+ * Send marketing email through its explicitly configured marketing provider.
+ * This deliberately does not inherit EMAIL_PROVIDER, which is reserved for
+ * transactional and operational delivery.
+ */
+export async function sendMarketingEmail(options: SendEmailOptions): Promise<void> {
+    // Preserve the digest worker's one-use permit and its legacy compatibility
+    // behavior for callers that try to dispatch a saved digest directly.
+    if (options.tags?.includes("preference-digest") && !consumeBriefingPermit(options)) {
+        const frequency = options.tags.find(tag => tag.startsWith("digest-"))?.slice(7) || "daily";
+        const { processPreferenceDigests } = await import("./preference-digests");
+        const result = await processPreferenceDigests({ email: options.to, frequency });
+        if (!result.sent) throw new Error(`Briefing skipped: ${result.reason || result.results[0]?.reason || "unsubscribed_or_inactive"}`);
+        return;
+    }
+
+    const result = await marketingEmailService.send({
         sender: options.sender || { name: FROM_NAME, email: FROM_EMAIL },
         to: [{ email: options.to, name: options.toName || options.to }],
         subject: options.subject,
@@ -1263,7 +1294,7 @@ export async function sendNewsletterSubscriptionThanksEmail(to: string): Promise
 </body>
 </html>`;
 
-    await sendEmail({
+    await sendMarketingEmail({
         to,
         toName: to,
         subject,

@@ -87,7 +87,6 @@ const SECTORS: { name: string; subs: string[] }[] = [
 const FREQUENCIES = [
     { label: "Daily", unit: "per day", max: 5 },
     { label: "Weekly", unit: "per week", max: 7 },
-    { label: "Monthly", unit: "per month", max: 4 },
 ];
 
 const PREFERENCES = [
@@ -123,7 +122,7 @@ type Status = "idle" | "loading" | "success" | "error";
 export function SubscribeModal({ isOpen, onClose }: SubscribeModalProps) {
     const [email, setEmail] = useState("");
     const [frequency, setFrequency] = useState("");
-    const [frequencyCounts, setFrequencyCounts] = useState<Record<string, number>>({ Daily: 0, Weekly: 0, Monthly: 0 });
+    const [frequencyCounts, setFrequencyCounts] = useState<Record<string, number>>({ Daily: 0, Weekly: 0 });
     const [preferences, setPreferences] = useState<string[]>([]);
     const [selectedSectors, setSelectedSectors] = useState<string[]>([]);
     const [selectedSubs, setSelectedSubs] = useState<string[]>([]);
@@ -190,7 +189,7 @@ export function SubscribeModal({ isOpen, onClose }: SubscribeModalProps) {
         if (!isOpen) {
             const timer = setTimeout(() => {
                 setEmail(""); setFrequency("");
-                setFrequencyCounts({ Daily: 0, Weekly: 0, Monthly: 0 });
+                setFrequencyCounts({ Daily: 0, Weekly: 0 });
                 setPreferences([]); setSelectedSectors([]); setSelectedSubs([]);
                 setStatus("idle"); setErrorMsg(""); setSectorDropOpen(false);
             }, 300);

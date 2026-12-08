@@ -34,7 +34,9 @@ export async function sendBrevoTemplateEmail({
     throw new Error("At least one recipient is required");
   }
 
-  const result = await emailService.send({
+  // Hosted template IDs are Brevo-specific and must not follow the global
+  // transactional-provider switch until an explicit SES template mapping exists.
+  const result = await emailService.sendWithProvider("brevo", {
     sender: { email: FROM_EMAIL, name: FROM_NAME },
     to: to.map((recipient) => ({
       email: recipient.email,
