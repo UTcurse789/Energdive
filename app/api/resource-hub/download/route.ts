@@ -784,7 +784,7 @@ export async function POST(req: NextRequest) {
           const message = error instanceof Error ? error.message : String(error);
           console.error("[RESOURCE_DOWNLOAD] Third-party notification failed:", error);
           void logEvent(
-            "BREVO_SYNC_FAILED",
+            "RESOURCE_EMAIL_FAILED",
             crmEmail,
             `Third-party resource download email failed: ${message}`
           );
@@ -825,7 +825,7 @@ export async function POST(req: NextRequest) {
             const message = error instanceof Error ? error.message : String(error);
             console.error("[RESOURCE_DOWNLOAD] User resource email failed:", error);
             void logEvent(
-              "BREVO_SYNC_FAILED",
+              "RESOURCE_EMAIL_FAILED",
               crmEmail,
               `User resource ready email failed: ${message}`
             );

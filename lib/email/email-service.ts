@@ -1,37 +1,49 @@
-import { BrevoEmailProvider } from "./providers/brevo";
 import { SesEmailProvider } from "./providers/ses";
-import type {
-    EmailProviderName,
-    EmailMessage,
-    EmailSendResult,
-    TransactionalEmailProvider,
+import {
+    EmailProviderError,
+    type EmailProviderName,
+    type EmailMessage,
+    type EmailSendResult,
+    type TransactionalEmailProvider,
 } from "./types";
 
 function configuredProviderName(): EmailProviderName {
     const configured = process.env.EMAIL_PROVIDER?.trim().toLowerCase();
-    if (!configured || configured === "brevo") return "brevo";
-    if (configured === "ses") return "ses";
+    if (!configured || configured === "ses") return "ses";
 
-    console.warn(`[EMAIL] Unsupported EMAIL_PROVIDER "${configured}"; defaulting to Brevo.`);
-    return "brevo";
+    throw new EmailProviderError(
+        "ses",
+        "configuration",
+        `[EMAIL] Unsupported EMAIL_PROVIDER "${configured}"; only "ses" is configured.`,
+        undefined,
+        { deliveryCertainty: "not-accepted" }
+    );
 }
 
 class EmailService {
     constructor(
-        private readonly brevoProvider: TransactionalEmailProvider = new BrevoEmailProvider(),
         private readonly sesProvider: TransactionalEmailProvider = new SesEmailProvider()
     ) {}
 
-    send(message: EmailMessage): Promise<EmailSendResult> {
+    async send(message: EmailMessage): Promise<EmailSendResult> {
         return this.getProvider().send(message);
     }
 
-    sendWithProvider(providerName: EmailProviderName, message: EmailMessage): Promise<EmailSendResult> {
+    async sendWithProvider(providerName: EmailProviderName, message: EmailMessage): Promise<EmailSendResult> {
         return this.getProvider(providerName).send(message);
     }
 
     getProvider(providerName: EmailProviderName = configuredProviderName()): TransactionalEmailProvider {
-        return providerName === "ses" ? this.sesProvider : this.brevoProvider;
+        if (providerName !== "ses") {
+            throw new EmailProviderError(
+                "ses",
+                "configuration",
+                `[EMAIL] Unsupported EMAIL_PROVIDER "${String(providerName)}"; only "ses" is configured.`,
+                undefined,
+                { deliveryCertainty: "not-accepted" }
+            );
+        }
+        return this.sesProvider;
     }
 
     getProviderName(): EmailProviderName {
@@ -39,7 +51,7 @@ class EmailService {
     }
 }
 
-/** Brevo remains the default provider unless EMAIL_PROVIDER is explicitly set to ses. */
+/** AWS SES is the sole transactional and operational email provider. */
 export const emailService = new EmailService();
 
 export { EmailService };

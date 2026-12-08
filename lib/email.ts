@@ -1,13 +1,13 @@
 /**
- * Brevo (Sendinblue) transactional email utility.
- *
- * Uses the Brevo REST API to send transactional emails.
- * No SDK required — just fetch().
+ * Transactional email utility backed by AWS SES (with marketing via Listmonk).
  */
 
-const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
-const FROM_EMAIL = process.env.FROM_EMAIL || "no-reply@info.energdive.com";
-const FROM_NAME = process.env.FROM_NAME || "ENERGDIVE";
+const FROM_EMAIL =
+    process.env.SES_FROM_EMAIL ||
+    process.env.FROM_EMAIL ||
+    "no-reply@info.energdive.com";
+const FROM_NAME =
+    process.env.SES_FROM_NAME || process.env.FROM_NAME || "ENERGDIVE";
 const DIGEST_FROM_EMAIL =
     process.env.DIGEST_FROM_EMAIL || "insights@updates.energdive.com";
 const DIGEST_FROM_NAME = process.env.DIGEST_FROM_NAME || "ENERGDIVE Intelligence";
@@ -19,15 +19,28 @@ import { normalizeBriefingFirstName } from "./daily-briefing-rules";
 import { consumeBriefingPermit } from "./briefing-dispatch-permit";
 import { emailService } from "./email/index";
 import { marketingEmailService } from "./email/marketing-email-service";
+import type {
+    EmailRecipient,
+    MarketingCampaignMessage,
+    MarketingCampaignSendResult,
+    RecipientNamePolicy,
+    SuccessResponseMode,
+} from "./email/types";
 
 interface SendEmailOptions {
     to: string;
     toName?: string;
+    cc?: EmailRecipient[];
+    bcc?: EmailRecipient[];
+    replyTo?: EmailRecipient | EmailRecipient[];
     subject: string;
     htmlContent: string;
+    textContent?: string;
     attachment?: { name: string; content: string }[];
     sender?: { email: string; name: string };
     tags?: string[];
+    recipientNamePolicy?: RecipientNamePolicy;
+    successResponseMode?: SuccessResponseMode;
 }
 
 interface MembershipWelcomeEmailDetails {
@@ -186,7 +199,7 @@ function buildEnergJobEmailShell(subject: string, body: string) {
 }
 
 /**
- * Send a transactional email via Brevo.
+ * Send a transactional email via AWS SES.
  * Throws on failure so callers can handle/log.
  */
 export async function sendEmail(options: SendEmailOptions): Promise<void> {
@@ -197,19 +210,24 @@ export async function sendEmail(options: SendEmailOptions): Promise<void> {
         if (!result.sent) throw new Error(`Briefing skipped: ${result.reason || result.results[0]?.reason || "unsubscribed_or_inactive"}`);
         return;
     }
-    if (emailService.getProviderName() === "brevo" && !BREVO_API_KEY) {
-        if (options.tags?.includes("preference-digest")) throw new Error("BREVO_API_KEY is not configured");
-        console.error("[EMAIL] BREVO_API_KEY is not set — skipping email send");
-        return;
-    }
 
     const result = await emailService.send({
         sender: options.sender || { name: FROM_NAME, email: FROM_EMAIL },
         to: [{ email: options.to, name: options.toName || options.to }],
+        cc: options.cc,
+        bcc: options.bcc,
+        replyTo: options.replyTo
+            ? Array.isArray(options.replyTo)
+                ? options.replyTo
+                : [options.replyTo]
+            : undefined,
         subject: options.subject,
         htmlContent: options.htmlContent,
+        textContent: options.textContent,
         attachments: options.attachment,
         tags: options.tags,
+        recipientNamePolicy: options.recipientNamePolicy,
+        successResponseMode: options.successResponseMode,
     });
     console.log(
         `[EMAIL] Sent "${options.subject}" to ${options.to}${result.messageId ? ` (${result.messageId})` : ""
@@ -245,6 +263,19 @@ export async function sendMarketingEmail(options: SendEmailOptions): Promise<voi
         `[EMAIL] Sent "${options.subject}" to ${options.to}${result.messageId ? ` (${result.messageId})` : ""
         }`
     );
+}
+
+/**
+ * Create and start (or schedule) a marketing campaign through Listmonk.
+ */
+export async function sendMarketingCampaign(
+    campaign: MarketingCampaignMessage
+): Promise<MarketingCampaignSendResult> {
+    const result = await marketingEmailService.sendCampaign(campaign);
+    console.log(
+        `[EMAIL] Marketing campaign "${campaign.name}" (${result.campaignId}) status=${result.status} lists=[${result.lists.join(",")}]`
+    );
+    return result;
 }
 
 export async function sendResourceReadyEmail(

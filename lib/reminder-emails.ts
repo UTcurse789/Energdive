@@ -7,9 +7,12 @@
 
 import { emailService } from "@/lib/email/index";
 
-const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
-const FROM_EMAIL = process.env.FROM_EMAIL || "no-reply@info.energdive.com";
-const FROM_NAME = process.env.FROM_NAME || "ENERGDIVE";
+const FROM_EMAIL =
+    process.env.SES_FROM_EMAIL ||
+    process.env.FROM_EMAIL ||
+    "no-reply@info.energdive.com";
+const FROM_NAME =
+    process.env.SES_FROM_NAME || process.env.FROM_NAME || "ENERGDIVE";
 const REMINDER_TIME_ZONE = "Asia/Kolkata";
 const REMINDER_START_MINUTES = 6 * 60; // 6:00 AM IST
 const REMINDER_END_MINUTES = 19 * 60; // 7:00 PM IST
@@ -227,10 +230,6 @@ const TEMPLATES: Record<number, (firstName: string, magicLink: string, declineLi
 };
 
 export async function sendReminderEmail(params: ReminderEmailParams): Promise<boolean> {
-    if (emailService.getProviderName() === "brevo" && !BREVO_API_KEY) {
-        console.error("[REMINDER] BREVO_API_KEY not set — skipping");
-        return false;
-    }
 
     if (params.reminderNumber < 1 || params.reminderNumber > 4) {
         console.error(`[REMINDER] Invalid reminder number: ${params.reminderNumber}. Expected 1-4.`);

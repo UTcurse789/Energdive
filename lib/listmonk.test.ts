@@ -567,3 +567,148 @@ test("preconfirmSubscriptions adds preconfirm_subscriptions=true only when reque
     const postPayload = await requests[4].json() as Record<string, unknown>;
     assert.equal(postPayload.preconfirm_subscriptions, true);
 });
+
+test("subscriber discovery paginates across pages and treats List 5 membership as suppressed", async () => {
+    const requests: Request[] = [];
+    const page1 = Array.from({ length: 2 }, (_, idx) => ({
+        id: idx + 1,
+        email: `reader${idx + 1}@example.test`,
+        status: "enabled",
+        lists: [listMembership(3)],
+        attribs: { sync_owner: "energdive", preferred_frequency: "daily" },
+    }));
+    const page2 = [
+        {
+            id: 3,
+            email: "reader3@example.test",
+            status: "enabled",
+            lists: [listMembership(4)],
+            attribs: { sync_owner: "energdive", preferred_frequency: "weekly" },
+        },
+        {
+            id: 4,
+            email: "suppressed-list5@example.test",
+            status: "enabled",
+            lists: [listMembership(3), listMembership(5)],
+            attribs: { sync_owner: "energdive", subscriber_kind: "newsletter_only" },
+        },
+    ];
+    const client = new ListmonkClient(config(), async (input, init) => {
+        const req = new Request(input, init);
+        requests.push(req);
+        const url = new URL(req.url);
+        if (url.searchParams.get("query")) {
+            return json({ data: { results: [page2[1]], total: 1 } });
+        }
+        const page = Number(url.searchParams.get("page") || "1");
+        return json({ data: { results: page === 1 ? page1 : page2, total: 4 } });
+    });
+
+    const all = await client.getAllSubscribers({ listIds: [3, 4], perPage: 2 });
+    assert.equal(all.length, 4);
+    assert.equal(requests.filter((r) => !new URL(r.url).searchParams.get("query")).length, 2);
+
+    const updateResult = await client.upsert({
+        email: "suppressed-list5@example.test",
+        status: "enabled",
+        lists: [3],
+        attribs: { sync_owner: "energdive", subscriber_kind: "newsletter_only" },
+    });
+    assert.equal(updateResult.action, "skipped_blocklisted");
+    assert.ok(requests.every((r) => r.method === "GET"));
+});
+
+test("campaign creation and sending supports HTML, scheduling, and refuses restricted lists (5, 6, 7)", async () => {
+    const requests: Request[] = [];
+    const client = new ListmonkClient(config(), async (input, init) => {
+        const req = new Request(input, init);
+        requests.push(req);
+        if (req.url.endsWith("/api/campaigns") && req.method === "POST") {
+            return json({ data: { id: 88, name: "Daily Digest", status: "draft", lists: [3, 4] } });
+        }
+        if (req.url.endsWith("/api/campaigns/88/status") && req.method === "PUT") {
+            const body = await req.json() as { status: string };
+            return json({ data: { id: 88, name: "Daily Digest", status: body.status, lists: [3, 4] } });
+        }
+        throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
+
+    const running = await client.createAndSendCampaign({
+        name: "Daily Digest",
+        subject: "Energy News Today",
+        lists: [3, 4],
+        body: "<h1>Today</h1>",
+        fromEmail: "ENERGDIVE Intelligence <insights@updates.energdive.com>",
+        tags: ["digest", "daily"],
+    });
+    assert.equal(running.id, 88);
+    assert.equal(running.status, "running");
+    const createPayload = await requests[0].json() as Record<string, unknown>;
+    assert.equal(createPayload.subject, "Energy News Today");
+    assert.equal(createPayload.content_type, "html");
+    assert.deepEqual(createPayload.lists, [3, 4]);
+    assert.deepEqual(createPayload.tags, ["digest", "daily"]);
+    assert.equal(createPayload.from_email, "ENERGDIVE Intelligence <insights@updates.energdive.com>");
+
+    const scheduled = await client.createAndSendCampaign({
+        name: "Scheduled Promo",
+        subject: "Upcoming Summit",
+        lists: [3],
+        body: "<p>Register</p>",
+        sendAt: "2026-12-10T11:30:00Z",
+    });
+    assert.equal(scheduled.status, "scheduled");
+
+    for (const restricted of [5, 6, 7]) {
+        await assert.rejects(
+            client.createAndSendCampaign({
+                name: "Blocked",
+                subject: "Blocked",
+                lists: [restricted],
+                body: "<p>No</p>",
+            }),
+            /restricted Listmonk list/
+        );
+    }
+});
+
+test("transactional /api/tx supports auto-discovered templates and multipart attachments", async () => {
+    const requests: Request[] = [];
+    const client = new ListmonkClient(config(), async (input, init) => {
+        const req = new Request(input, init);
+        requests.push(req);
+        if (req.url.endsWith("/api/templates") && req.method === "GET") {
+            return json({ data: [] });
+        }
+        if (req.url.endsWith("/api/templates") && req.method === "POST") {
+            return json({ data: { id: 77, name: "energdive-marketing-html", type: "tx" } });
+        }
+        if (req.url.endsWith("/api/tx") && req.method === "POST") {
+            return json({ data: { message_id: "tx-77" } });
+        }
+        throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+    });
+
+    const first = await client.sendTransactional({
+        subscriberEmail: "reader@example.test",
+        subject: "Welcome",
+        fromEmail: "ENERGDIVE <insights@updates.energdive.com>",
+        data: { subject: "Welcome", htmlContent: "<p>Hello</p>" },
+    });
+    assert.equal(first.messageId, "tx-77");
+    assert.deepEqual(requests.map((r) => `${r.method} ${new URL(r.url).pathname}`), [
+        "GET /api/templates",
+        "POST /api/templates",
+        "POST /api/tx",
+    ]);
+
+    const second = await client.sendTransactional({
+        subscriberEmail: "reader@example.test",
+        subject: "With PDF",
+        data: { subject: "With PDF", htmlContent: "<p>Attached</p>" },
+        attachments: [{ name: "brief.pdf", content: Buffer.from("%PDF-1.4").toString("base64"), contentType: "application/pdf" }],
+    });
+    assert.equal(second.messageId, "tx-77");
+    assert.equal(requests.length, 4, "template ID is cached after initial resolution");
+    assert.match(requests[3].headers.get("content-type") || "", /multipart\/form-data/);
+});

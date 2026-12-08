@@ -1,5 +1,6 @@
 // Execute production TypeScript offline. Only external systems are substituted.
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,21 +105,44 @@ export function harness(options = {}) {
     const fetch = async (input, request = {}) => {
         const url = new URL(input);
         state.reads.push(url.toString());
-        if (url.pathname === "/v3/smtp/email") {
-            const message = JSON.parse(request.body); state.smtpCalls.push(message);
+        if (url.pathname === "/api/tx") {
+            state.marketingProviders.push("listmonk");
+            const payload = JSON.parse(request.body);
+            const message = {
+                sender: payload.from_email,
+                to: [{ email: payload.subscriber_email }],
+                subject: payload.subject,
+                htmlContent: payload.data?.htmlContent || "",
+            };
+            state.smtpCalls.push(message);
             const outcome = state.smtpOutcomes.shift();
             if (outcome === "timeout") throw new Error("socket timeout after provider acceptance unknown");
+            if (outcome && typeof outcome === "object") {
+                return json({ message: outcome.message || "mock provider failure" }, outcome.deliveryCertainty === "not-accepted" ? 429 : 500);
+            }
             if (outcome) return json({ error: "offline rejection" }, outcome);
-            state.sent.push(message); return json({ messageId: `offline-${state.sent.length}` });
+            state.sent.push(message);
+            return json({ data: { message_id: `offline-${state.sent.length}` } });
         }
-        if (url.pathname === "/v3/contacts") {
-            const offset = Number(url.searchParams.get("offset"));
-            return json({ contacts: state.contacts.slice(offset, offset + 500), count: state.contacts.length });
-        }
-        if (url.pathname.startsWith("/v3/contacts/")) {
-            const email = decodeURIComponent(url.pathname.slice("/v3/contacts/".length));
-            const contact = state.contacts.find(contact => contact.email === email);
-            return contact ? json(contact) : json({}, 404);
+        if (url.pathname === "/api/subscribers") {
+            const sqlQuery = url.searchParams.get("query");
+            if (sqlQuery) {
+                const match = /subscribers\.email = '([^']*)'/.exec(sqlQuery);
+                const targetEmail = match ? match[1].replace(/''/g, "'") : "";
+                const found = state.contacts.filter((contact) => contact.email === targetEmail);
+                return json({ data: { results: found, total: found.length } });
+            }
+            const listIds = url.searchParams.getAll("list_id").map(Number);
+            const page = Number(url.searchParams.get("page") || 1);
+            const perPage = Number(url.searchParams.get("per_page") || 100);
+            const filtered = listIds.length > 0
+                ? state.contacts.filter((contact) => {
+                    const contactLists = (contact.lists || []).map((entry) => typeof entry === "number" ? entry : entry.id);
+                    return listIds.some((id) => contactLists.includes(id));
+                })
+                : state.contacts;
+            const start = (page - 1) * perPage;
+            return json({ data: { results: filtered.slice(start, start + perPage), total: filtered.length } });
         }
         if (url.pathname === "/api/contents") {
             state.cmsReads++; options.onCmsRead?.(state);
@@ -132,55 +156,33 @@ export function harness(options = {}) {
         if (url.pathname === "/api/events") return json({ data: options.events || [] });
         throw new Error(`Unexpected fetch: ${url}`);
     };
-    const offlineBrevoDelivery = async (provider, message) => {
-        state.marketingProviders.push(provider);
-        assert.equal(provider, "brevo");
-        const payload = {
-            sender: message.sender,
-            to: message.to,
-            subject: message.subject,
-            htmlContent: message.htmlContent,
-            ...(message.attachments?.length ? { attachment: message.attachments } : {}),
-            ...(message.tags?.length ? { tags: message.tags } : {}),
-        };
-        state.smtpCalls.push(payload);
-        const outcome = state.smtpOutcomes.shift();
-        // The worker runs in a separate VM realm, so expose provider failures
-        // through String(error) exactly as the adapter's message contract.
-        if (outcome === "timeout") throw { toString: () => "socket timeout after provider acceptance unknown" };
-        if (outcome && typeof outcome === "object") {
-            throw {
-                provider: outcome.provider || "brevo",
-                code: outcome.code || "mock_error",
-                deliveryCertainty: outcome.deliveryCertainty,
-                toString: () => outcome.message || "mock provider failure",
-            };
-        }
-        if (outcome) throw { toString: () => `Brevo API ${outcome}: offline rejection` };
-        state.sent.push(message);
-        return { provider: "brevo", messageId: `offline-${state.sent.length}`, raw: {} };
-    };
-    const offlineEmailService = {
-        sendWithProvider: offlineBrevoDelivery,
-        send: message => offlineBrevoDelivery("brevo", message),
-    };
     const mocks = {
         "lib/db": { query: options.query || query },
         "lib/api/getAdvertisements": { getAdvertisements: async () => { options.onRender?.(state); return []; }, getAdImageUrl: () => null },
         "lib/api/getLatestIssue": { getLatestIssue: async () => null },
         "lib/energjob-public": { loadPublicEnergJobs: async () => [] },
         "lib/_card-template": {}, "lib/membership-pdf": {},
-        // The briefing worker must use the explicit marketing path. Keep this
-        // offline mock at the routing boundary so the VM never loads the AWS SDK.
-        "lib/email/email-service": { emailService: offlineEmailService },
-        "lib/email/index": { emailService: offlineEmailService },
+        // Transactional EmailService is kept isolated; marketing routes through Listmonk.
+        "lib/email/email-service": { emailService: { send: async () => { throw new Error("Transactional EmailService must not be used for marketing"); } } },
+        "lib/email/index": { emailService: { send: async () => { throw new Error("Transactional EmailService must not be used for marketing"); } } },
+        "node:crypto": crypto,
         "lib/cron-jobs": { processAbandonedCartDrip: async () => {}, processWeeklyReminders: async () => {}, processContentPreferenceDigests: async () => { state.scheduledCalls++; return { success: true }; } },
         "lib/daily-signup-report": { sendDailySignupReport: async () => {} },
     };
     const cache = new Map();
     const context = vm.createContext({
-        Date: fixedDate, Intl, URL, fetch,
-        process: { env: { BREVO_API_KEY: "offline", NODE_ENV: "production", ...options.env } },
+        Date: fixedDate, Intl, URL, URLSearchParams, fetch, AbortController, Buffer,
+        setTimeout, clearTimeout,
+        process: {
+            env: {
+                LISTMONK_BASE_URL: "https://listmonk.offline.test",
+                LISTMONK_API_USERNAME: "offline-user",
+                LISTMONK_API_TOKEN: "offline-token",
+                LISTMONK_TX_TEMPLATE_ID: "1",
+                NODE_ENV: "production",
+                ...options.env,
+            },
+        },
         console: { log(...args) { state.output.push(args.join(" ")); }, error(...args) { state.output.push(args.join(" ")); } },
         setInterval(callback) { state.intervals.push(callback); return { unref() {} }; },
     });
@@ -189,7 +191,10 @@ export function harness(options = {}) {
         if (cache.has(key)) return cache.get(key).exports;
         const source = ts.transpileModule(readFileSync(path.join(root, `${key}.ts`), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
         const loaded = { exports: {} }; cache.set(key, loaded);
-        const require = specifier => load(specifier.startsWith("@/") ? specifier.slice(2) : path.posix.normalize(path.posix.join(path.posix.dirname(key), specifier)));
+        const require = specifier => {
+            if (specifier in mocks) return mocks[specifier];
+            return load(specifier.startsWith("@/") ? specifier.slice(2) : path.posix.normalize(path.posix.join(path.posix.dirname(key), specifier)));
+        };
         vm.runInContext(`(function(require, module, exports) {${source}\n})`, context, { filename: key })(require, loaded, loaded.exports);
         return loaded.exports;
     }

@@ -1,12 +1,22 @@
 import { query } from "./db";
 import { normalizeBriefingFirstName } from "./daily-briefing-rules";
+import {
+    getListmonkConfig,
+    isListmonkSubscriberSuppressed,
+    isSubscriberOnList,
+    ListmonkClient,
+    normalizeListmonkEmail,
+    type ListmonkConfig,
+    type ListmonkSubscriber,
+} from "./listmonk";
 
 export interface BriefingSubscriber {
-    id: number; email: string; first_name: string | null; preferred_frequency: string | null;
-    last_content_digest_sent_at: string | null; source: "user" | "letterbox" | "brevo";
-}
-interface BrevoContact {
-    email?: string; emailBlacklisted?: boolean; listIds?: number[]; attributes?: Record<string, unknown>;
+    id: number;
+    email: string;
+    first_name: string | null;
+    preferred_frequency: string | null;
+    last_content_digest_sent_at: string | null;
+    source: "user" | "letterbox" | "listmonk";
 }
 
 export function subscriberFrequency(value: unknown): string {
@@ -15,13 +25,46 @@ export function subscriberFrequency(value: unknown): string {
     return /^(daily|weekly)(?:\s|$)/i.exec(value.trim())?.[1].toLowerCase() || "unsupported";
 }
 
-function suppressed(contact: BrevoContact): boolean {
-    return Boolean(contact.emailBlacklisted || contact.listIds?.includes(8) || contact.attributes?.UNSUB_DATE);
+function isUnsubscribedFromAllMarketingLists(subscriber: ListmonkSubscriber, config: ListmonkConfig): boolean {
+    if (!Array.isArray(subscriber.listMemberships) || subscriber.listMemberships.length === 0) {
+        return false;
+    }
+    const marketingMemberships = subscriber.listMemberships.filter(
+        (entry) => entry.id === config.newsletterListId || entry.id === config.registeredListId
+    );
+    return (
+        marketingMemberships.length > 0 &&
+        marketingMemberships.every((entry) => entry.subscriptionStatus?.trim().toLowerCase() === "unsubscribed")
+    );
 }
-function fromBrevo(contact: BrevoContact): BriefingSubscriber[] {
-    if (!contact.email || contact.email.toLowerCase().endsWith("@phone.energdive.com") || suppressed(contact)) return [];
-    return [{ id: 0, email: contact.email.toLowerCase().trim(), first_name: String(contact.attributes?.FIRSTNAME || "") || null,
-        preferred_frequency: subscriberFrequency(contact.attributes?.FREQUENCY), last_content_digest_sent_at: null, source: "brevo" }];
+
+function fromListmonk(subscriber: ListmonkSubscriber, config: ListmonkConfig): BriefingSubscriber[] {
+    const email = normalizeListmonkEmail(subscriber.email || "");
+    if (!email || email.endsWith("@phone.energdive.com")) return [];
+    if (isListmonkSubscriberSuppressed(subscriber, config)) return [];
+    if (isUnsubscribedFromAllMarketingLists(subscriber, config)) return [];
+
+    // Only List 3 (Newsletter subscribers) and List 4 (Registered users) are
+    // eligible marketing audiences. List 6 (partial) and List 7 (holding) are
+    // never treated as marketing audiences unless the subscriber also holds
+    // verified List 3 or List 4 membership.
+    const onNewsletterList = isSubscriberOnList(subscriber, config.newsletterListId);
+    const onRegisteredList = isSubscriberOnList(subscriber, config.registeredListId);
+    if (!onNewsletterList && !onRegisteredList) return [];
+    if (!onNewsletterList && subscriber.attribs?.subscriber_kind === "partial") return [];
+    if (subscriber.attribs?.marketing_eligible === false) return [];
+
+    const rawFirstName = subscriber.attribs?.first_name ?? subscriber.attribs?.FIRSTNAME ?? subscriber.name ?? null;
+    const rawFrequency = subscriber.attribs?.preferred_frequency ?? subscriber.attribs?.FREQUENCY;
+
+    return [{
+        id: 0,
+        email,
+        first_name: normalizeBriefingFirstName(typeof rawFirstName === "string" ? rawFirstName : null),
+        preferred_frequency: subscriberFrequency(rawFrequency),
+        last_content_digest_sent_at: null,
+        source: "listmonk",
+    }];
 }
 
 async function localSubscribers(email?: string): Promise<BriefingSubscriber[]> {
@@ -49,6 +92,7 @@ async function suppressedEmails(email?: string): Promise<Set<string>> {
 function priority(row: BriefingSubscriber) {
     return row.source === "user" ? 3 : row.source === "letterbox" ? row.preferred_frequency ? 2 : 0 : 1;
 }
+
 export function dedupeSubscribers(rows: BriefingSubscriber[]): BriefingSubscriber[] {
     const byEmail = new Map<string, BriefingSubscriber>();
     for (const row of rows) {
@@ -79,37 +123,59 @@ export async function discoverBriefingSubscribers(email?: string): Promise<Brief
         const current = await currentBriefingSubscriber(email);
         return current ? [current] : [];
     }
-    if (!process.env.BREVO_API_KEY) throw new Error("BREVO_API_KEY is not configured");
-    const [local, blocked] = await Promise.all([localSubscribers(), suppressedEmails()]);
-    const contacts: BrevoContact[] = [];
-    for (let offset = 0; ; ) {
-        const response = await fetch(`https://api.brevo.com/v3/contacts?limit=500&offset=${offset}`, { headers: { "api-key": process.env.BREVO_API_KEY }, cache: "no-store" });
-        if (!response.ok) throw new Error(`Brevo subscriber discovery failed (${response.status})`);
-        const payload = await response.json();
-        const page: BrevoContact[] = payload.contacts || [];
-        contacts.push(...page);
-        if (!page.length || payload.count !== undefined && offset + page.length >= payload.count) break;
-        offset += page.length;
+    const config = getListmonkConfig();
+    const client = new ListmonkClient(config);
+
+    const [local, blocked, audienceSubscribers, unsubscribedListSubscribers] = await Promise.all([
+        localSubscribers(),
+        suppressedEmails(),
+        client.getAllSubscribers({ listIds: [config.newsletterListId, config.registeredListId] }),
+        client.getAllSubscribers({ listIds: [config.unsubscribersListId] }),
+    ]);
+
+    for (const subscriber of unsubscribedListSubscribers) {
+        const normalized = normalizeListmonkEmail(subscriber.email || "");
+        if (normalized) blocked.add(normalized);
     }
-    for (const contact of contacts) if (contact.email && suppressed(contact)) blocked.add(contact.email.trim().toLowerCase());
-    const rows = dedupeSubscribers([...local, ...contacts.flatMap(fromBrevo)]).filter(row => !blocked.has(row.email));
+    for (const subscriber of audienceSubscribers) {
+        const normalized = normalizeListmonkEmail(subscriber.email || "");
+        if (normalized && (isListmonkSubscriberSuppressed(subscriber, config) || isUnsubscribedFromAllMarketingLists(subscriber, config))) {
+            blocked.add(normalized);
+        }
+    }
+
+    const rows = dedupeSubscribers([
+        ...local,
+        ...audienceSubscribers.flatMap(subscriber => fromListmonk(subscriber, config)),
+    ]).filter(row => !blocked.has(row.email));
     await hydrateLastSent(rows);
     return rows;
 }
 
-/** Fresh local preferences AND provider suppression are checked for every dispatch. */
+/** Fresh local preferences AND Listmonk suppression are checked for every dispatch. */
 export async function currentBriefingSubscriber(email: string): Promise<BriefingSubscriber | null> {
-    email = email.trim().toLowerCase();
-    if (!process.env.BREVO_API_KEY) throw new Error("BREVO_API_KEY is not configured");
-    const [local, blocked, response] = await Promise.all([
-        localSubscribers(email), suppressedEmails(email),
-        fetch(`https://api.brevo.com/v3/contacts/${encodeURIComponent(email)}`, { headers: { "api-key": process.env.BREVO_API_KEY }, cache: "no-store" }),
+    email = normalizeListmonkEmail(email);
+    const config = getListmonkConfig();
+    const client = new ListmonkClient(config);
+
+    const [local, blocked, listmonkSubscriber] = await Promise.all([
+        localSubscribers(email),
+        suppressedEmails(email),
+        client.findByEmail(email),
     ]);
     if (blocked.has(email)) return null;
-    if (!response.ok && response.status !== 404) throw new Error(`Brevo preference recheck failed (${response.status})`);
-    const contact: BrevoContact | null = response.ok ? await response.json() : null;
-    if (contact && suppressed(contact)) return null;
-    const subscriber = dedupeSubscribers([...local, ...(contact ? fromBrevo(contact) : [])])[0] || null;
+    if (
+        listmonkSubscriber &&
+        (isListmonkSubscriberSuppressed(listmonkSubscriber, config) ||
+            isUnsubscribedFromAllMarketingLists(listmonkSubscriber, config))
+    ) {
+        return null;
+    }
+
+    const subscriber = dedupeSubscribers([
+        ...local,
+        ...(listmonkSubscriber ? fromListmonk(listmonkSubscriber, config) : []),
+    ])[0] || null;
     if (subscriber) await hydrateLastSent([subscriber]);
     return subscriber;
 }
