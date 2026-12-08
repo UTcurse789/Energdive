@@ -8,6 +8,7 @@ import { Header } from "@/components/layout/header";
 import { EnergdiveCalendarButton, EnergdiveCalendarSubscribeButton } from "@/components/energdive-events/calendar-button";
 import { cn } from "@/lib/utils";
 
+
 type CalendarItem = {
   id: string;
   date: string;
@@ -33,6 +34,7 @@ type EventSeries = {
   description: string;
   accent: string;
   logoUrl?: string;
+  externalWebsite?: string;
   calendar: CalendarItem[];
 };
 
@@ -82,7 +84,7 @@ function MobileEditions({ series, occurrence }: { series: EventSeries; occurrenc
       <div className="mt-4 divide-y divide-zinc-200 border-y border-zinc-200">
         {events.map((event) => <div key={event.id} className="grid grid-cols-[44px_minmax(0,1fr)_72px] gap-3 py-4">
           <div className="text-center"><div className="text-2xl font-black leading-none tracking-tighter">{event.day}</div><div className="mt-1 text-[9px] font-black tracking-[.14em] text-zinc-500">{event.month}</div><div className="text-[8px] font-bold text-zinc-400">{event.year}</div></div>
-          <div className="min-w-0"><a href={event.href} target="_blank" rel="noreferrer" className="text-sm font-bold leading-tight text-zinc-950 hover:text-[#00A651]">{event.title}</a><div className="mt-2 flex flex-wrap items-center gap-2"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[8px] font-black uppercase tracking-[.1em] text-zinc-500">{event.format}</span><span className="flex items-center gap-1 text-[10px] text-zinc-500"><MapPin size={11} style={{ color: series.accent }} />{event.location}</span></div>{event.description && <p className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-zinc-500">{event.description}</p>}<div className="mt-3 flex flex-wrap items-center gap-3"><a href={event.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-[.13em] text-zinc-700">Visit website <ArrowUpRight size={12} /></a><EnergdiveCalendarButton {...event} /></div></div>
+          <div className="min-w-0"><a href={event.href} target="_blank" rel="noreferrer" className="text-sm font-bold leading-tight text-zinc-950 hover:text-[#00A651]">{event.title}</a><div className="mt-2 flex flex-wrap items-center gap-2"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[8px] font-black uppercase tracking-[.1em] text-zinc-500">{event.format}</span><span className="flex items-center gap-1 text-[10px] text-zinc-500"><MapPin size={11} style={{ color: series.accent }} />{event.location}</span></div>{event.description && <p className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-zinc-500">{event.description}</p>}<div className="mt-3 flex flex-wrap items-center gap-3"><a href={event.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 py-1 text-xs font-black uppercase tracking-[.12em] text-zinc-800 transition-colors hover:text-[#00A651]">Visit website <ArrowUpRight size={15} /></a><EnergdiveCalendarButton {...event} /></div></div>
           {event.imageUrl && <div className="relative self-center aspect-[4/5] overflow-hidden rounded-md bg-zinc-100"><Image src={event.imageUrl} alt="" fill sizes="72px" className="object-contain" /></div>}
         </div>)}
       </div>
@@ -164,7 +166,7 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2"><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-zinc-500">{event.format}</span><span className="flex items-center gap-1 text-xs text-zinc-500"><MapPin size={13} style={{ color: series.accent }} />{event.location}</span></div>
                 {event.description && <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-zinc-500">{event.description}</p>}
-                <div className="mt-3 flex flex-wrap items-center gap-3"><a href={event.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[.14em] text-zinc-700 transition-colors hover:text-[#00A651]">Visit website <ArrowUpRight size={13} /></a><EnergdiveCalendarButton {...event} /></div>
+                <div className="mt-3 flex flex-wrap items-center gap-3"><a href={event.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 py-1 text-xs font-black uppercase tracking-[.12em] text-zinc-800 transition-colors hover:text-[#00A651] sm:text-[13px]">Visit website <ArrowUpRight size={16} /></a><EnergdiveCalendarButton {...event} /></div>
               </div>
               {event.imageUrl && <div className="relative self-center aspect-[4/5] overflow-hidden rounded-lg bg-zinc-100"><Image src={event.imageUrl} alt="" fill sizes="112px" className="object-contain transition-transform duration-500 group-hover:scale-105" /></div>}
             </motion.div>
@@ -208,6 +210,19 @@ export default function EnergdiveEventsPage() {
   // future Event 2 stays hidden until its first CMS event is published.
   const visibleSeries = series.filter((item) => item.calendar.length > 0);
   const hasPastEvents = visibleSeries.some((item) => item.calendar.some((event) => event.occurrence === "past"));
+  const currentHeroItem = EVENT_PORTFOLIO[heroSlide];
+  const matchedHeroSeries =
+    series.find((item) => {
+      const normalized = item.title.toLowerCase();
+      return currentHeroItem.number === "02"
+        ? normalized.includes("expo")
+        : normalized.includes("conclave");
+    }) || series[heroSlide];
+  const heroHref =
+    matchedHeroSeries?.externalWebsite ||
+    matchedHeroSeries?.calendar.find((event) => event.occurrence === "upcoming" && event.href)?.href ||
+    matchedHeroSeries?.calendar.find((event) => event.href)?.href ||
+    "";
 
   useEffect(() => {
     if (!hasPastEvents && occurrence === "past") setOccurrence("upcoming");
@@ -226,15 +241,24 @@ export default function EnergdiveEventsPage() {
               </h1>
               <p className="mt-8 max-w-3xl text-base leading-relaxed text-zinc-600 sm:text-lg">ENERGDIVE organises industry-focused exhibitions, conferences and regional conclaves across India, bringing together policymakers, businesses, technology providers, investors and industry leaders to explore opportunities, exchange knowledge and accelerate the energy transition.</p>
             </div>
-            <div className="relative overflow-hidden rounded-[1.5rem] bg-[#031124] p-4 shadow-xl shadow-zinc-950/10 sm:p-5">
+            <div className="group relative overflow-hidden rounded-[1.5rem] bg-[#031124] p-4 shadow-xl shadow-zinc-950/10 sm:p-5">
+              {heroHref && (
+                <a
+                  href={heroHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Visit ${currentHeroItem.title} website`}
+                  className="absolute inset-0 z-10"
+                />
+              )}
               <div className="relative h-60 overflow-hidden rounded-[1rem] sm:h-72 lg:h-80">
                 <AnimatePresence mode="wait">
-                  <motion.div key={EVENT_PORTFOLIO[heroSlide].number} initial={{ opacity: 0, x: 28 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -28 }} transition={{ duration: 0.4 }} className="absolute inset-0">
-                    <Image src={EVENT_PORTFOLIO[heroSlide].logoUrl} alt={`${EVENT_PORTFOLIO[heroSlide].title} logo`} fill sizes="(min-width: 1024px) 32vw, 100vw" className={cn("object-contain", EVENT_PORTFOLIO[heroSlide].number === "02" ? "scale-[1.45]" : "scale-[1.18]")} />
+                  <motion.div key={currentHeroItem.number} initial={{ opacity: 0, x: 28 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -28 }} transition={{ duration: 0.4 }} className="absolute inset-0">
+                    <Image src={currentHeroItem.logoUrl} alt={`${currentHeroItem.title} logo`} fill sizes="(min-width: 1024px) 32vw, 100vw" className={cn("object-contain", currentHeroItem.number === "02" ? "scale-[1.45]" : "scale-[1.18]")} />
                   </motion.div>
                 </AnimatePresence>
               </div>
-              <div className="mt-4 flex items-center justify-between gap-4 px-1"><div><p className="text-[9px] font-black uppercase tracking-[.16em] text-[#56da9a]">{EVENT_PORTFOLIO[heroSlide].format}</p><p className="mt-1 text-sm font-black uppercase tracking-tight text-white">{EVENT_PORTFOLIO[heroSlide].title}</p></div><div className="flex gap-1.5">{EVENT_PORTFOLIO.map((item, index) => <button key={item.number} type="button" onClick={() => setHeroSlide(index)} aria-label={`Show ${item.title}`} className={cn("h-2 rounded-full transition-all", index === heroSlide ? "w-6 bg-[#56da9a]" : "w-2 bg-white/35 hover:bg-white/70")} />)}</div></div>
+              <div className="mt-4 flex items-center justify-between gap-4 px-1"><div><p className="text-[9px] font-black uppercase tracking-[.16em] text-[#56da9a]">{currentHeroItem.format}</p><p className={cn("mt-1 text-sm font-black uppercase tracking-tight text-white transition-colors", heroHref && "group-hover:text-[#56da9a]")}>{currentHeroItem.title}</p></div><div className="relative z-20 flex gap-1.5">{EVENT_PORTFOLIO.map((item, index) => <button key={item.number} type="button" onClick={() => setHeroSlide(index)} aria-label={`Show ${item.title}`} className={cn("h-2 rounded-full transition-all", index === heroSlide ? "w-6 bg-[#56da9a]" : "w-2 bg-white/35 hover:bg-white/70")} />)}</div></div>
             </div>
           </div>
         </section>
