@@ -15,12 +15,17 @@ function createPool(): Pool {
     // Strip sslmode from connection string — we handle SSL in code
     const rawUrl = process.env.DATABASE_URL || "";
     const connectionString = rawUrl.replace(/[?&]sslmode=[^&]*/g, "");
+    const isLocalDatabase =
+        process.env.NODE_ENV !== "production" &&
+        /^postgres(ql)?:\/\/(.*@)?(localhost|127\.0\.0\.1)(:\d+)?\//i.test(connectionString);
 
     const pool = new Pool({
         connectionString,
-        ssl: {
-            rejectUnauthorized: false, // Required for DigitalOcean / self-signed certs
-        },
+        ssl: isLocalDatabase
+            ? false
+            : {
+                rejectUnauthorized: false, // Required for DigitalOcean / self-signed certs
+            },
 
         // Pool tuning
         max: process.env.NODE_ENV === "production" ? 20 : 5, // Reduce max connections in dev to prevent DB exhaustion

@@ -146,6 +146,27 @@ test("definite rejection retries the same edition; transport uncertainty never a
     }
 });
 
+test("digest dispatch uses the Brevo marketing route even when EMAIL_PROVIDER selects SES", async () => {
+    const h = harness({ env: { EMAIL_PROVIDER: "ses" } });
+    assert.equal((await h.run()).sent, 1);
+    assert.deepEqual(h.state.marketingProviders, ["brevo"]);
+    assert.equal(h.state.smtpCalls.length, 1);
+});
+
+test("structured provider certainty controls digest state without provider-specific strings", async () => {
+    for (const [provider, deliveryCertainty, expectedStatus] of [
+        ["ses", "not-accepted", "retryable"],
+        ["brevo", "unknown", "uncertain"],
+    ]) {
+        const h = harness({ smtpOutcomes: [{ provider, code: "provider_error", deliveryCertainty, message: "non-Brevo-shaped failure" }] });
+        assert.equal((await h.run()).errors, 1);
+        assert.equal([...h.state.deliveries.values()][0].status, expectedStatus);
+        assert.equal(h.state.smtpCalls.length, 1);
+        assert.equal((await h.run()).sent, deliveryCertainty === "not-accepted" ? 1 : 0);
+        assert.equal(h.state.smtpCalls.length, deliveryCertainty === "not-accepted" ? 2 : 1);
+    }
+});
+
 test("retry cannot bypass a changed gate, weekend, or defer Friday's blocked edition", async () => {
     const h = harness({ now: friday, contents: news(3, friday), smtpOutcomes: [429], recipients: [subscriber("weekly@example.test", "weekly")] });
     await h.run(); h.state.contents = news(2, friday); assert.equal((await h.run()).sent, 0); assert.equal(h.state.smtpCalls.length, 1);

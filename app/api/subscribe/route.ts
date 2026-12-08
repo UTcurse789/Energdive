@@ -3,6 +3,7 @@ import axios from "axios";
 import { query } from "@/lib/db";
 import { sendNewsletterSubscriptionThanksEmail } from "@/lib/email";
 import { getPostHogClient } from "@/lib/posthog-server";
+import { syncNewsletterSubscriberToListmonk } from "@/lib/listmonk";
 
 // Newsletter opt-ins belong in their dedicated Brevo audience, not the
 // EnergClub-member list.
@@ -11,7 +12,7 @@ const BREVO_API = "https://api.brevo.com/v3/contacts";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const VALID_FREQUENCIES = ["Daily", "Weekly", "Monthly"];
+const VALID_FREQUENCIES = ["Daily", "Weekly"];
 
 const VALID_PREFERENCES = [
     "Insights",
@@ -245,6 +246,13 @@ async function insertSubscribeLetterbox(params: {
 
 export async function POST(req: NextRequest) {
     try {
+        const mockExternalServices =
+            process.env.NODE_ENV !== "production" &&
+            process.env.LOCAL_SUBSCRIBE_MOCK_EXTERNALS === "true";
+        const allowLocalListmonkTest =
+            process.env.NODE_ENV !== "production" &&
+            process.env.LOCAL_SUBSCRIBE_TEST_LISTMONK === "true";
+
         const body = (await req.json()) as Record<string, unknown>;
 
         const email = (body.email ?? "").toString().trim().toLowerCase();
@@ -289,7 +297,7 @@ export async function POST(req: NextRequest) {
 
         if (!VALID_FREQUENCIES.some((vf) => frequency.startsWith(vf))) {
             return NextResponse.json(
-                { error: "Please select a frequency (Daily, Weekly, or Monthly)." },
+                { error: "Please select a frequency (Daily or Weekly)." },
                 { status: 400 }
             );
         }
@@ -332,7 +340,9 @@ export async function POST(req: NextRequest) {
         const browserLocation = cleanText(body.clientLocation);
         const hasPublicRequestIp = isPublicIp(requestIp);
         const ip = hasPublicRequestIp ? requestIp : browserIp || requestIp;
-        const resolvedLocation = await resolveLocationByIp(ip);
+        const resolvedLocation = mockExternalServices
+            ? null
+            : await resolveLocationByIp(ip);
         const location = hasPublicRequestIp
             ? resolvedLocation || browserLocation
             : browserLocation || resolvedLocation;
@@ -352,60 +362,79 @@ export async function POST(req: NextRequest) {
         // DB insert is the source of truth. If any of these fail,
         // the user still gets a success response.
 
-        try {
-            await axios.post(
-                BREVO_API,
-                {
-                    email,
-                    attributes: {
-                        FREQUENCY: frequency,
-                        PREFERENCE: preferences.join(", "),
-                        COMMUNITY: communities.join(", "),
-                        SUB_COMMUNITY: subCommunities.join(", "),
-                        SOURCE: source,
-                    },
-                    listIds: [BREVO_LIST_ID],
-                    updateEnabled: true,
-                },
-                {
-                    headers: {
-                        "api-key": process.env.BREVO_API_KEY!,
-                        "Content-Type": "application/json",
-                    },
-                }
-            );
-        } catch (brevoErr: unknown) {
-            if (!isExistingBrevoContactError(brevoErr)) {
-                console.warn("[subscribe] Brevo sync failed (non-blocking):", (brevoErr as BrevoRequestError).response?.data || (brevoErr as BrevoRequestError).message);
-            }
-        }
-
-        try {
-            await sendNewsletterSubscriptionThanksEmail(email);
-        } catch (emailErr) {
-            console.warn("[subscribe] Thank-you email failed (non-blocking):", emailErr);
-        }
-
-        try {
-            getPostHogClient().capture({
-                distinctId: email,
-                event: "newsletter_subscribed",
-                properties: {
+        if (!mockExternalServices || allowLocalListmonkTest) {
+            try {
+                await syncNewsletterSubscriberToListmonk({
                     email,
                     frequency,
                     preferences,
-                    source,
-                    location,
-                    subscribed_from_url: subscribedFromUrl,
-                    subscribed_from_title: subscribedFromTitle,
-                    subscribed_from_page: subscribedFromPage,
-                    community_count: communities.length,
-                    sub_community_count: subCommunities.length,
                     communities,
-                },
-            });
-        } catch (phErr) {
-            console.warn("[subscribe] PostHog capture failed (non-blocking):", phErr);
+                    subCommunities,
+                    source,
+                });
+            } catch (listmonkErr) {
+                console.warn("[subscribe] Listmonk sync failed (non-blocking):", listmonkErr instanceof Error ? listmonkErr.name : "unknown_error");
+            }
+        }
+
+        if (!mockExternalServices) {
+            try {
+                await axios.post(
+                    BREVO_API,
+                    {
+                        email,
+                        attributes: {
+                            FREQUENCY: frequency,
+                            PREFERENCE: preferences.join(", "),
+                            COMMUNITY: communities.join(", "),
+                            SUB_COMMUNITY: subCommunities.join(", "),
+                            SOURCE: source,
+                        },
+                        listIds: [BREVO_LIST_ID],
+                        updateEnabled: true,
+                    },
+                    {
+                        headers: {
+                            "api-key": process.env.BREVO_API_KEY!,
+                            "Content-Type": "application/json",
+                        },
+                    }
+                );
+            } catch (brevoErr: unknown) {
+                if (!isExistingBrevoContactError(brevoErr)) {
+                    console.warn("[subscribe] Brevo sync failed (non-blocking):", (brevoErr as BrevoRequestError).response?.data || (brevoErr as BrevoRequestError).message);
+                }
+            }
+
+            try {
+                await sendNewsletterSubscriptionThanksEmail(email);
+            } catch (emailErr) {
+                console.warn("[subscribe] Thank-you email failed (non-blocking):", emailErr);
+            }
+
+            try {
+                getPostHogClient().capture({
+                    distinctId: email,
+                    event: "newsletter_subscribed",
+                    properties: {
+                        email,
+                        frequency,
+                        preferences,
+                        source,
+                        location,
+                        subscribed_from_url: subscribedFromUrl,
+                        subscribed_from_title: subscribedFromTitle,
+                        subscribed_from_page: subscribedFromPage,
+                        community_count: communities.length,
+                        sub_community_count: subCommunities.length,
+                        communities,
+                    },
+                });
+            } catch (phErr) {
+                console.warn("[subscribe] PostHog capture failed (non-blocking):", phErr);
+            }
+        } else {
+            console.log("[subscribe] External integrations mocked for local test");
         }
 
         return NextResponse.json({

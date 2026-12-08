@@ -10,9 +10,9 @@ interface BrevoContact {
 }
 
 export function subscriberFrequency(value: unknown): string {
-    if (typeof value !== "string" || !value.trim()) return "daily";
+    if (typeof value !== "string" || !value.trim()) return "unsupported";
     // The subscribe form stores values such as "Daily x1" and "Weekly x1".
-    return /^(daily|weekly|monthly)(?:\s|$)/i.exec(value.trim())?.[1].toLowerCase() || "unsupported";
+    return /^(daily|weekly)(?:\s|$)/i.exec(value.trim())?.[1].toLowerCase() || "unsupported";
 }
 
 function suppressed(contact: BrevoContact): boolean {

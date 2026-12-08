@@ -16,7 +16,7 @@ const INTERNAL_SECRET = process.env.CRON_SECRET || "";
  *   secret: string,
  *   email: string,
  *   firstName?: string,
- *   frequency?: "daily" | "weekly" | "monthly",
+ *   frequency?: "daily" | "weekly",
  *   formats?: string[]
  * }
  */

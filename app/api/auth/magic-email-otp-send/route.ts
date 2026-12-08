@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { generateOtp, setOtp } from "@/lib/otp-store";
+import { emailService } from "@/lib/email/index";
+import { EmailProviderError } from "@/lib/email/index";
 
 const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
-const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 const FROM_EMAIL = process.env.FROM_EMAIL || "no-reply@info.energdive.com";
 const FROM_NAME = process.env.FROM_NAME || "ENERGDIVE";
 
@@ -36,7 +37,7 @@ export async function POST(req: Request) {
             );
         }
 
-        if (!BREVO_API_KEY) {
+        if (emailService.getProviderName() === "brevo" && !BREVO_API_KEY) {
             console.error("[MAGIC_EMAIL_OTP] BREVO_API_KEY not set");
             return NextResponse.json(
                 { error: "Server configuration error" },
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
         const otp = generateOtp();
         setOtp(normalizedEmail, otp);
 
-        console.log(`[MAGIC_EMAIL_OTP] Sending OTP to: ${normalizedEmail}, otp: ${otp}`);
+        console.log(`[MAGIC_EMAIL_OTP] Sending login OTP to: ${normalizedEmail}`);
 
         // Send via Brevo transactional email
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://www.energdive.com";
@@ -107,37 +108,42 @@ export async function POST(req: Request) {
 </body>
 </html>`;
 
-        const res = await fetch(BREVO_API_URL, {
-            method: "POST",
-            headers: {
-                "api-key": BREVO_API_KEY,
-                "Content-Type": "application/json",
-                Accept: "application/json",
-            },
-            body: JSON.stringify({
+        try {
+            await emailService.send({
                 sender: { name: FROM_NAME, email: FROM_EMAIL },
                 to: [{ email: normalizedEmail }],
                 subject: `${otp} — Your EnergDive Login Code`,
                 htmlContent,
-            }),
-        });
-
-        if (!res.ok) {
-            const errorText = await res.text();
-            console.error(`[MAGIC_EMAIL_OTP] Brevo error: ${res.status} ${errorText}`);
-            return NextResponse.json(
-                { error: "Failed to send verification email" },
-                { status: 500 }
-            );
+                recipientNamePolicy: "omit-when-absent",
+                successResponseMode: "accept-any-success",
+            });
+        } catch (emailError: unknown) {
+            if (emailError instanceof EmailProviderError) {
+                console.error("[MAGIC_EMAIL_OTP] Email provider error", {
+                    provider: emailError.provider,
+                    code: emailError.code,
+                    httpStatus: emailError.httpStatus,
+                    deliveryCertainty: emailError.deliveryCertainty,
+                });
+            } else {
+                const message = emailError instanceof Error ? emailError.message : String(emailError);
+                const brevoError = /^Brevo API (\d+):\s?([\s\S]*)$/.exec(message);
+                if (!brevoError) throw emailError;
+                console.error("[MAGIC_EMAIL_OTP] Email provider error", { provider: "brevo", code: `http_${brevoError[1]}` });
+            }
+            return NextResponse.json({ error: "Failed to send verification email" }, { status: 500 });
         }
 
         console.log(`[MAGIC_EMAIL_OTP] OTP sent successfully to: ${normalizedEmail}`);
 
         return NextResponse.json({ success: true });
-    } catch (error: any) {
-        console.error("[MAGIC_EMAIL_OTP] Error:", error);
+    } catch (error: unknown) {
+        console.error("[MAGIC_EMAIL_OTP] Request failed: unknown_error");
+        const message = typeof error === "object" && error && "message" in error && typeof error.message === "string"
+            ? error.message
+            : "Internal server error";
         return NextResponse.json(
-            { error: error?.message || "Internal server error" },
+            { error: message },
             { status: 500 }
         );
     }
