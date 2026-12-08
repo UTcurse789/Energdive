@@ -4,15 +4,18 @@ import { generateOtp, setOtp } from "@/lib/otp-store";
 import { emailService } from "@/lib/email/index";
 import { EmailProviderError } from "@/lib/email/index";
 
-const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
-const FROM_EMAIL = process.env.FROM_EMAIL || "no-reply@info.energdive.com";
-const FROM_NAME = process.env.FROM_NAME || "ENERGDIVE";
+const FROM_EMAIL =
+    process.env.SES_FROM_EMAIL ||
+    process.env.FROM_EMAIL ||
+    "no-reply@info.energdive.com";
+const FROM_NAME =
+    process.env.SES_FROM_NAME || process.env.FROM_NAME || "ENERGDIVE";
 
 /**
  * POST /api/auth/email-otp-send
  *
  * Sends an OTP to the user's email for verification during onboarding Step 2.
- * Uses Brevo transactional email API.
+ * Uses the configured transactional email provider (AWS SES).
  *
  * Body: { email: string }
  */
@@ -45,21 +48,13 @@ export async function POST(req: Request) {
             );
         }
 
-        if (emailService.getProviderName() === "brevo" && !BREVO_API_KEY) {
-            console.error("[EMAIL_OTP] BREVO_API_KEY not set");
-            return NextResponse.json(
-                { error: "Server configuration error" },
-                { status: 500 }
-            );
-        }
-
         // Generate OTP and store it keyed by email
         const otp = generateOtp();
         setOtp(normalizedEmail, otp);
 
         console.log(`[EMAIL_OTP] Sending verification OTP to: ${normalizedEmail}`);
 
-        // Send via Brevo transactional email
+        // Send via AWS SES transactional email
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://www.energdive.com";
         const logoUrl = `${appUrl}/logo2-removebg-preview.png`;
 
@@ -134,10 +129,7 @@ export async function POST(req: Request) {
                     deliveryCertainty: emailError.deliveryCertainty,
                 });
             } else {
-                const message = emailError instanceof Error ? emailError.message : String(emailError);
-                const brevoError = /^Brevo API (\d+):\s?([\s\S]*)$/.exec(message);
-                if (!brevoError) throw emailError;
-                console.error("[EMAIL_OTP] Email provider error", { provider: "brevo", code: `http_${brevoError[1]}` });
+                throw emailError;
             }
             return NextResponse.json({ error: "Failed to send verification email" }, { status: 500 });
         }

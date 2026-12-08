@@ -33,14 +33,15 @@ function isStructuredProviderError(error: unknown): error is EmailProviderError 
 
 /**
  * A retry is safe only when the provider definitively rejected the request.
- * Preserve legacy Brevo-string handling for errors produced before structured
+ * Preserve legacy string handling for errors produced before structured
  * metadata was available.
  */
 export function isDefiniteProviderRejection(error: unknown, reason: string): boolean {
     if (isStructuredProviderError(error)) {
         return error.deliveryCertainty === "not-accepted";
     }
-    return /^Brevo API (?:400|401|403|404|422|429):/.test(reason);
+    return /^(?:Brevo|Listmonk) API (?:400|401|403|404|422|429):/.test(reason)
+        || /^Listmonk API request failed \(HTTP (?:400|401|403|404|422|429)\)/.test(reason);
 }
 
 async function currentGate(now: Date): Promise<string | null> {

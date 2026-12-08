@@ -1,14 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import axios from "axios";
 import { query } from "@/lib/db";
 import { sendNewsletterSubscriptionThanksEmail } from "@/lib/email";
 import { getPostHogClient } from "@/lib/posthog-server";
 import { syncNewsletterSubscriberToListmonk } from "@/lib/listmonk";
-
-// Newsletter opt-ins belong in their dedicated Brevo audience, not the
-// EnergClub-member list.
-const BREVO_LIST_ID = 24;
-const BREVO_API = "https://api.brevo.com/v3/contacts";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -61,16 +55,6 @@ const VALID_SECTORS: Record<string, string[]> = {
     ],
 };
 
-type BrevoRequestError = {
-    response?: {
-        status?: number;
-        data?: {
-            message?: string;
-        } | string;
-    };
-    message?: string;
-};
-
 type IpLocationResponse = {
     ip?: string;
     city?: string;
@@ -79,20 +63,6 @@ type IpLocationResponse = {
     status?: string;
     error?: boolean;
 };
-
-function getBrevoMessage(error: BrevoRequestError): string | undefined {
-    return typeof error.response?.data === "object"
-        ? error.response.data?.message
-        : undefined;
-}
-
-function isExistingBrevoContactError(err: unknown): boolean {
-    const error = err as BrevoRequestError;
-    return (
-        error.response?.status === 400 &&
-        Boolean(getBrevoMessage(error)?.includes("Contact already exist"))
-    );
-}
 
 async function ensureSubscribeLetterboxTable() {
     await query(`
@@ -282,15 +252,32 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        // Check if the user is already subscribed
+        // Check if the user is already subscribed or locally opted out
         await ensureSubscribeLetterboxTable();
-        const existing = await query(
-            `SELECT id FROM subscribe_letterbox WHERE LOWER(email) = $1 LIMIT 1`,
+        const existing = await query<{ id: number; content_digest_opted_out?: boolean }>(
+            `SELECT id, content_digest_opted_out FROM subscribe_letterbox WHERE LOWER(email) = $1 ORDER BY id DESC LIMIT 1`,
             [email]
         );
         if (existing.rows.length > 0) {
+            if (existing.rows[0].content_digest_opted_out === true) {
+                return NextResponse.json(
+                    { error: "This email has been unsubscribed and cannot be automatically resubscribed." },
+                    { status: 400 }
+                );
+            }
             return NextResponse.json(
                 { error: "You are already subscribed." },
+                { status: 400 }
+            );
+        }
+
+        const existingUser = await query<{ content_digest_opted_out?: boolean }>(
+            `SELECT content_digest_opted_out FROM users WHERE LOWER(email) = $1 AND content_digest_opted_out = true LIMIT 1`,
+            [email]
+        );
+        if (existingUser.rows.length > 0) {
+            return NextResponse.json(
+                { error: "This email has opted out of digest communications." },
                 { status: 400 }
             );
         }
@@ -358,13 +345,14 @@ export async function POST(req: NextRequest) {
             subscribedFromPage,
         });
 
-        // --- Non-blocking: Brevo, email, PostHog ---
+        // --- Non-blocking: Listmonk, email, PostHog ---
         // DB insert is the source of truth. If any of these fail,
         // the user still gets a success response.
 
+        let listmonkSyncResult: string | null = null;
         if (!mockExternalServices || allowLocalListmonkTest) {
             try {
-                await syncNewsletterSubscriberToListmonk({
+                listmonkSyncResult = await syncNewsletterSubscriberToListmonk({
                     email,
                     frequency,
                     preferences,
@@ -377,35 +365,18 @@ export async function POST(req: NextRequest) {
             }
         }
 
-        if (!mockExternalServices) {
-            try {
-                await axios.post(
-                    BREVO_API,
-                    {
-                        email,
-                        attributes: {
-                            FREQUENCY: frequency,
-                            PREFERENCE: preferences.join(", "),
-                            COMMUNITY: communities.join(", "),
-                            SUB_COMMUNITY: subCommunities.join(", "),
-                            SOURCE: source,
-                        },
-                        listIds: [BREVO_LIST_ID],
-                        updateEnabled: true,
-                    },
-                    {
-                        headers: {
-                            "api-key": process.env.BREVO_API_KEY!,
-                            "Content-Type": "application/json",
-                        },
-                    }
-                );
-            } catch (brevoErr: unknown) {
-                if (!isExistingBrevoContactError(brevoErr)) {
-                    console.warn("[subscribe] Brevo sync failed (non-blocking):", (brevoErr as BrevoRequestError).response?.data || (brevoErr as BrevoRequestError).message);
-                }
-            }
+        if (listmonkSyncResult === "skipped_blocklisted") {
+            await query(
+                `UPDATE subscribe_letterbox SET content_digest_opted_out = true, updated_at = NOW() WHERE LOWER(email) = $1`,
+                [email]
+            );
+            return NextResponse.json(
+                { error: "This email is unsubscribed and cannot be reactivated automatically." },
+                { status: 400 }
+            );
+        }
 
+        if (!mockExternalServices) {
             try {
                 await sendNewsletterSubscriptionThanksEmail(email);
             } catch (emailErr) {
@@ -442,9 +413,9 @@ export async function POST(req: NextRequest) {
             message: "You're subscribed successfully. Please check your inbox.",
         });
     } catch (err: unknown) {
-        const error = err as BrevoRequestError;
+        const message = err instanceof Error ? err.message : String(err);
 
-        console.error("[subscribe] API error:", error.response?.data || error.message || err);
+        console.error("[subscribe] API error:", message);
 
         return NextResponse.json(
             { error: "Something went wrong. Please try again later." },

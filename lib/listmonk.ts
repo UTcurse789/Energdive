@@ -18,9 +18,24 @@ export interface ListmonkListSummary {
 export interface ListmonkCampaignSummary {
     id: number;
     name: string;
+    subject?: string;
     status: string;
     type?: string;
     lists: number[];
+    sendAt?: string | null;
+}
+
+export interface ListmonkTemplateSummary {
+    id: number;
+    name: string;
+    type: string;
+    subject?: string;
+    isDefault?: boolean;
+}
+
+export interface ListmonkListMembership {
+    id: number;
+    subscriptionStatus?: string;
 }
 
 export interface ListmonkSettingsSummary {
@@ -35,6 +50,7 @@ export interface ListmonkSubscriber {
     name?: string;
     status?: string;
     lists?: number[];
+    listMemberships?: ListmonkListMembership[];
     attribs?: Record<string, unknown>;
 }
 
@@ -63,10 +79,24 @@ export interface ListmonkConfig {
     partialListId: number;
     unsubscribersListId: number;
     holdingListId?: number;
+    txTemplateId?: number;
+    campaignTemplateId?: number;
     timeoutMs: number;
 }
 
-export type ListmonkEndpointCategory = "subscriber_lookup" | "subscriber_create" | "subscriber_update" | "subscriber_blocklist" | "subscriber_list_membership" | "unknown";
+export type ListmonkEndpointCategory =
+    | "subscriber_lookup"
+    | "subscriber_create"
+    | "subscriber_update"
+    | "subscriber_blocklist"
+    | "subscriber_list_membership"
+    | "campaign_create"
+    | "campaign_status"
+    | "campaign_test"
+    | "template_lookup"
+    | "template_create"
+    | "transactional_send"
+    | "unknown";
 
 export class ListmonkConfigurationError extends Error {
     constructor(message: string) {
@@ -133,6 +163,8 @@ export function getListmonkConfig(env: Record<string, string | undefined> = proc
     } catch {
         throw new ListmonkConfigurationError("LISTMONK_BASE_URL must be a valid HTTP(S) URL");
     }
+    const txTemplateRaw = env.LISTMONK_TX_TEMPLATE_ID?.trim();
+    const campaignTemplateRaw = env.LISTMONK_CAMPAIGN_TEMPLATE_ID?.trim();
     return {
         baseUrl: normalizedBaseUrl,
         username,
@@ -144,6 +176,8 @@ export function getListmonkConfig(env: Record<string, string | undefined> = proc
         partialListId: parsePositiveInteger(env.LISTMONK_PARTIAL_LIST_ID || "6", "LISTMONK_PARTIAL_LIST_ID"),
         unsubscribersListId: parsePositiveInteger(env.LISTMONK_UNSUBSCRIBERS_LIST_ID || "5", "LISTMONK_UNSUBSCRIBERS_LIST_ID"),
         holdingListId: parsePositiveInteger(env.LISTMONK_HOLDING_LIST_ID || "7", "LISTMONK_HOLDING_LIST_ID"),
+        ...(txTemplateRaw ? { txTemplateId: parsePositiveInteger(txTemplateRaw, "LISTMONK_TX_TEMPLATE_ID") } : {}),
+        ...(campaignTemplateRaw ? { campaignTemplateId: parsePositiveInteger(campaignTemplateRaw, "LISTMONK_CAMPAIGN_TEMPLATE_ID") } : {}),
         timeoutMs: DEFAULT_TIMEOUT_MS,
     };
 }
@@ -152,9 +186,32 @@ function listmonkIsDisabled(env: Record<string, string | undefined> = process.en
     return !env.LISTMONK_BASE_URL && !env.LISTMONK_API_USERNAME && !env.LISTMONK_API_TOKEN;
 }
 
-function isBlocklisted(subscriber: ListmonkSubscriber): boolean {
+export function isBlocklistedListmonkSubscriber(subscriber: ListmonkSubscriber): boolean {
     const status = subscriber.status?.trim().toLowerCase();
     return status === "blocklisted" || status === "blocked" || status === "blocklist";
+}
+
+function isBlocklisted(subscriber: ListmonkSubscriber): boolean {
+    return isBlocklistedListmonkSubscriber(subscriber);
+}
+
+export function isListmonkSubscriberSuppressed(
+    subscriber: ListmonkSubscriber,
+    config: Pick<ListmonkConfig, "unsubscribersListId">
+): boolean {
+    if (isBlocklisted(subscriber)) return true;
+    if (subscriber.lists?.includes(config.unsubscribersListId)) return true;
+    const attribs = subscriber.attribs || {};
+    return Boolean(attribs.unsub_date || attribs.UNSUB_DATE || attribs.blocklisted);
+}
+
+export function isSubscriberOnList(subscriber: ListmonkSubscriber, listId: number): boolean {
+    if (Array.isArray(subscriber.listMemberships) && subscriber.listMemberships.length > 0) {
+        return subscriber.listMemberships.some(
+            (entry) => entry.id === listId && entry.subscriptionStatus?.trim().toLowerCase() !== "unsubscribed"
+        );
+    }
+    return Boolean(subscriber.lists?.includes(listId));
 }
 
 function isEnergdiveOwned(subscriber: ListmonkSubscriber): boolean {
@@ -174,15 +231,38 @@ function listIds(value: unknown): number[] {
     }))];
 }
 
+function listMemberships(value: unknown): ListmonkListMembership[] {
+    if (!Array.isArray(value)) return [];
+    const result: ListmonkListMembership[] = [];
+    for (const entry of value) {
+        if (typeof entry === "number" && Number.isInteger(entry) && entry > 0) {
+            result.push({ id: entry });
+            continue;
+        }
+        const record = asRecord(entry);
+        if (typeof record.id === "number" && Number.isInteger(record.id) && record.id > 0) {
+            result.push({
+                id: record.id,
+                ...(typeof record.subscription_status === "string"
+                    ? { subscriptionStatus: record.subscription_status }
+                    : {}),
+            });
+        }
+    }
+    return result;
+}
+
 function normalizeSubscriber(value: unknown): ListmonkSubscriber | null {
     const raw = asRecord(value);
     if (typeof raw.id !== "number" || typeof raw.email !== "string") return null;
+    const memberships = listMemberships(raw.lists);
     return {
         id: raw.id,
         email: raw.email,
         ...(typeof raw.name === "string" ? { name: raw.name } : {}),
         ...(typeof raw.status === "string" ? { status: raw.status } : {}),
         lists: listIds(raw.lists),
+        ...(memberships.length > 0 ? { listMemberships: memberships } : {}),
         attribs: asRecord(raw.attribs),
     };
 }
@@ -220,6 +300,13 @@ function requestContext(path: string, method: string): { method: string; endpoin
     if (path.startsWith("/api/subscribers")) {
         return { method, endpointCategory: method === "POST" ? "subscriber_create" : "subscriber_lookup" };
     }
+    if (/^\/api\/campaigns\/\d+\/status$/.test(path)) return { method, endpointCategory: "campaign_status" };
+    if (/^\/api\/campaigns\/\d+\/test$/.test(path)) return { method, endpointCategory: "campaign_test" };
+    if (path === "/api/campaigns" && method === "POST") return { method, endpointCategory: "campaign_create" };
+    if (path.startsWith("/api/templates")) {
+        return { method, endpointCategory: method === "POST" ? "template_create" : "template_lookup" };
+    }
+    if (path === "/api/tx") return { method, endpointCategory: "transactional_send" };
     return { method, endpointCategory: "unknown" };
 }
 
@@ -231,6 +318,44 @@ export interface ListmonkFetch {
     (input: string | URL | Request, init?: RequestInit): Promise<Response>;
 }
 
+export interface ListmonkCampaignInput {
+    name: string;
+    subject: string;
+    lists: number[];
+    body: string;
+    altbody?: string;
+    contentType?: "html" | "richtext" | "markdown" | "plain" | "visual";
+    type?: "regular" | "optin";
+    fromEmail?: string;
+    templateId?: number;
+    tags?: string[];
+    sendAt?: string;
+    messenger?: string;
+    headers?: Array<Record<string, string>>;
+}
+
+export interface ListmonkTxAttachment {
+    name: string;
+    content: string;
+    contentType?: string;
+}
+
+export interface ListmonkTransactionalInput {
+    subscriberEmail?: string;
+    subscriberEmails?: string[];
+    subscriberMode?: "default" | "fallback" | "external";
+    templateId?: number;
+    subject?: string;
+    fromEmail?: string;
+    contentType?: "html" | "markdown" | "plain";
+    data?: Record<string, unknown>;
+    headers?: Array<Record<string, string>>;
+    attachments?: ListmonkTxAttachment[];
+}
+
+const PASSTHROUGH_TX_TEMPLATE_NAME = "energdive-marketing-html";
+const cachedTxTemplateIds = new Map<string, number>();
+
 export class ListmonkClient {
     constructor(private readonly config: ListmonkConfig, private readonly fetcher: ListmonkFetch = fetch) {}
 
@@ -239,13 +364,18 @@ export class ListmonkClient {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), this.config.timeoutMs);
         const authorization = Buffer.from(`${this.config.username}:${this.config.token}`).toString("base64");
+        const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
+        const headers: Record<string, string> = {
+            Authorization: `Basic ${authorization}`,
+            ...(isFormData ? {} : { "Content-Type": "application/json" }),
+        };
         try {
             let response: Response;
             try {
                 response = await this.fetcher(`${this.config.baseUrl}${path}`, {
                     ...init,
                     signal: controller.signal,
-                    headers: { Authorization: `Basic ${authorization}`, "Content-Type": "application/json", ...(init.headers || {}) },
+                    headers: { ...headers, ...(init.headers as Record<string, string> | undefined) },
                 });
             } catch {
                 if (controller.signal.aborted) throw new ListmonkApiError("Listmonk request timed out", undefined, context);
@@ -332,10 +462,280 @@ export class ListmonkClient {
         };
     }
 
+    async getSubscribers(options: {
+        listIds?: number[];
+        query?: string;
+        subscriptionStatus?: string;
+        page?: number;
+        perPage?: number;
+    } = {}): Promise<{ results: ListmonkSubscriber[]; total: number | null }> {
+        const params = new URLSearchParams();
+        params.set("page", String(options.page || 1));
+        params.set("per_page", String(options.perPage || 100));
+        if (options.query) params.set("query", options.query);
+        if (options.subscriptionStatus) params.set("subscription_status", options.subscriptionStatus);
+        for (const listId of options.listIds || []) {
+            params.append("list_id", String(listId));
+        }
+        const payload = await this.request(`/api/subscribers?${params.toString()}`, { cache: "no-store" });
+        const root = asRecord(payload);
+        const data = asRecord(root.data);
+        const total = typeof data.total === "number" ? data.total : null;
+        return { results: readSubscriberList(payload), total };
+    }
+
+    async getAllSubscribers(options: {
+        listIds?: number[];
+        query?: string;
+        subscriptionStatus?: string;
+        perPage?: number;
+    } = {}): Promise<ListmonkSubscriber[]> {
+        const perPage = options.perPage || 100;
+        const all: ListmonkSubscriber[] = [];
+        for (let page = 1; ; page += 1) {
+            const { results, total } = await this.getSubscribers({ ...options, page, perPage });
+            all.push(...results);
+            if (results.length === 0 || (total !== null && all.length >= total) || (total === null && results.length < perPage)) {
+                break;
+            }
+        }
+        return all;
+    }
+
+    private assertCampaignListsAllowed(lists: number[]): void {
+        if (!Array.isArray(lists) || lists.length === 0 || !lists.every((id) => Number.isInteger(id) && id > 0)) {
+            throw new ListmonkApiError("Listmonk campaign requires at least one valid target list ID", 400, {
+                method: "POST",
+                endpointCategory: "campaign_create",
+            });
+        }
+        const blockedLists = new Set(
+            [
+                this.config.unsubscribersListId,
+                this.config.partialListId,
+                this.config.holdingListId ?? 7,
+            ].filter((id): id is number => typeof id === "number" && id > 0)
+        );
+        const disallowed = lists.filter((id) => blockedLists.has(id));
+        if (disallowed.length > 0) {
+            throw new ListmonkApiError(
+                `Refusing to target restricted Listmonk list(s): ${disallowed.join(", ")}`,
+                400,
+                { method: "POST", endpointCategory: "campaign_create" }
+            );
+        }
+    }
+
+    async createCampaign(input: ListmonkCampaignInput): Promise<ListmonkCampaignSummary> {
+        this.assertCampaignListsAllowed(input.lists);
+        const body: Record<string, unknown> = {
+            name: input.name,
+            subject: input.subject,
+            lists: [...new Set(input.lists)],
+            type: input.type || "regular",
+            content_type: input.contentType || "html",
+            body: input.body,
+            messenger: input.messenger || "email",
+            ...(input.altbody ? { altbody: input.altbody } : {}),
+            ...(input.fromEmail ? { from_email: input.fromEmail } : {}),
+            ...(input.templateId || this.config.campaignTemplateId
+                ? { template_id: input.templateId || this.config.campaignTemplateId }
+                : {}),
+            ...(input.tags?.length ? { tags: input.tags } : {}),
+            ...(input.sendAt ? { send_at: input.sendAt } : {}),
+            ...(input.headers?.length ? { headers: input.headers } : {}),
+        };
+        const payload = await this.request("/api/campaigns", {
+            method: "POST",
+            body: JSON.stringify(body),
+        });
+        const data = asRecord(asRecord(payload).data);
+        const candidate = typeof data.id === "number" ? data : asRecord(payload);
+        if (typeof candidate.id !== "number") {
+            throw new ListmonkApiError("Listmonk returned an invalid campaign response", undefined, {
+                method: "POST",
+                endpointCategory: "campaign_create",
+            });
+        }
+        return {
+            id: candidate.id,
+            name: typeof candidate.name === "string" ? candidate.name : input.name,
+            subject: typeof candidate.subject === "string" ? candidate.subject : input.subject,
+            status: typeof candidate.status === "string" ? candidate.status : "draft",
+            ...(typeof candidate.type === "string" ? { type: candidate.type } : {}),
+            lists: listIds(candidate.lists).length > 0 ? listIds(candidate.lists) : [...new Set(input.lists)],
+            sendAt: typeof candidate.send_at === "string" ? candidate.send_at : (input.sendAt || null),
+        };
+    }
+
+    async updateCampaignStatus(
+        campaignId: number,
+        status: "draft" | "scheduled" | "running" | "paused" | "cancelled"
+    ): Promise<ListmonkCampaignSummary> {
+        const payload = await this.request(`/api/campaigns/${campaignId}/status`, {
+            method: "PUT",
+            body: JSON.stringify({ status }),
+        });
+        const data = asRecord(asRecord(payload).data);
+        const candidate = typeof data.id === "number" ? data : asRecord(payload);
+        return {
+            id: typeof candidate.id === "number" ? candidate.id : campaignId,
+            name: typeof candidate.name === "string" ? candidate.name : `campaign_${campaignId}`,
+            ...(typeof candidate.subject === "string" ? { subject: candidate.subject } : {}),
+            status: typeof candidate.status === "string" ? candidate.status : status,
+            lists: listIds(candidate.lists),
+        };
+    }
+
+    async createAndSendCampaign(input: ListmonkCampaignInput): Promise<ListmonkCampaignSummary> {
+        const created = await this.createCampaign(input);
+        const targetStatus = input.sendAt ? "scheduled" : "running";
+        return this.updateCampaignStatus(created.id, targetStatus);
+    }
+
+    async testCampaign(campaignId: number, subscribers: string[]): Promise<void> {
+        if (subscribers.length === 0) {
+            throw new ListmonkApiError("At least one test subscriber email is required", 400, {
+                method: "POST",
+                endpointCategory: "campaign_test",
+            });
+        }
+        await this.request(`/api/campaigns/${campaignId}/test`, {
+            method: "POST",
+            body: JSON.stringify({ subscribers: subscribers.map(normalizeListmonkEmail) }),
+        });
+    }
+
+    async getTemplates(): Promise<ListmonkTemplateSummary[]> {
+        const payload = await this.request("/api/templates", { cache: "no-store" });
+        const root = asRecord(payload);
+        const data = root.data;
+        const results = Array.isArray(data)
+            ? data
+            : Array.isArray(asRecord(data).results)
+                ? asRecord(data).results as unknown[]
+                : [];
+        const templates: ListmonkTemplateSummary[] = [];
+        for (const item of results) {
+            const raw = asRecord(item);
+            if (typeof raw.id === "number" && typeof raw.name === "string") {
+                templates.push({
+                    id: raw.id,
+                    name: raw.name,
+                    type: typeof raw.type === "string" ? raw.type : "campaign",
+                    ...(typeof raw.subject === "string" ? { subject: raw.subject } : {}),
+                    ...(typeof raw.is_default === "boolean" ? { isDefault: raw.is_default } : {}),
+                });
+            }
+        }
+        return templates;
+    }
+
+    async createTemplate(input: { name: string; type: "campaign" | "tx"; subject?: string; body: string }): Promise<ListmonkTemplateSummary> {
+        const payload = await this.request("/api/templates", {
+            method: "POST",
+            body: JSON.stringify(input),
+        });
+        const data = asRecord(asRecord(payload).data);
+        const candidate = typeof data.id === "number" ? data : asRecord(payload);
+        if (typeof candidate.id !== "number") {
+            throw new ListmonkApiError("Listmonk returned an invalid template response", undefined, {
+                method: "POST",
+                endpointCategory: "template_create",
+            });
+        }
+        return {
+            id: candidate.id,
+            name: typeof candidate.name === "string" ? candidate.name : input.name,
+            type: typeof candidate.type === "string" ? candidate.type : input.type,
+            ...(typeof candidate.subject === "string" ? { subject: candidate.subject } : {}),
+        };
+    }
+
+    async ensurePassthroughTxTemplateId(): Promise<number> {
+        if (this.config.txTemplateId) return this.config.txTemplateId;
+        const cached = cachedTxTemplateIds.get(this.config.baseUrl);
+        if (cached) return cached;
+
+        const existing = await this.getTemplates();
+        const matched = existing.find((t) => t.type === "tx" && t.name === PASSTHROUGH_TX_TEMPLATE_NAME);
+        if (matched) {
+            cachedTxTemplateIds.set(this.config.baseUrl, matched.id);
+            return matched.id;
+        }
+
+        const created = await this.createTemplate({
+            name: PASSTHROUGH_TX_TEMPLATE_NAME,
+            type: "tx",
+            subject: "{{ .Tx.Data.subject }}",
+            body: "{{ .Tx.Data.htmlContent | Safe }}{{ template \"content\" . }}",
+        });
+        cachedTxTemplateIds.set(this.config.baseUrl, created.id);
+        return created.id;
+    }
+
+    async sendTransactional(input: ListmonkTransactionalInput): Promise<{ messageId: string | null; raw: unknown }> {
+        const templateId = input.templateId ?? await this.ensurePassthroughTxTemplateId();
+        const subscriberMode = input.subscriberMode || "fallback";
+        const contentType = input.contentType || "html";
+        const attachments = input.attachments || [];
+
+        let payload: unknown;
+        if (attachments.length > 0) {
+            const form = new FormData();
+            if (input.subscriberEmail) form.set("subscriber_email", normalizeListmonkEmail(input.subscriberEmail));
+            if (input.subscriberEmails?.length) {
+                for (const email of input.subscriberEmails) {
+                    form.append("subscriber_emails", normalizeListmonkEmail(email));
+                }
+            }
+            form.set("subscriber_mode", subscriberMode);
+            form.set("template_id", String(templateId));
+            form.set("content_type", contentType);
+            if (input.fromEmail) form.set("from_email", input.fromEmail);
+            if (input.subject) form.set("subject", input.subject);
+            if (input.data) form.set("data", JSON.stringify(input.data));
+            if (input.headers?.length) form.set("headers", JSON.stringify(input.headers));
+            for (const attachment of attachments) {
+                const bytes = Buffer.from(attachment.content, "base64");
+                const blob = new Blob([bytes], { type: attachment.contentType || "application/octet-stream" });
+                form.append("file", blob, attachment.name);
+            }
+            payload = await this.request("/api/tx", { method: "POST", body: form });
+        } else {
+            const body: Record<string, unknown> = {
+                template_id: templateId,
+                subscriber_mode: subscriberMode,
+                content_type: contentType,
+                ...(input.subscriberEmail ? { subscriber_email: normalizeListmonkEmail(input.subscriberEmail) } : {}),
+                ...(input.subscriberEmails?.length
+                    ? { subscriber_emails: input.subscriberEmails.map(normalizeListmonkEmail) }
+                    : {}),
+                ...(input.fromEmail ? { from_email: input.fromEmail } : {}),
+                ...(input.subject ? { subject: input.subject } : {}),
+                ...(input.data ? { data: input.data } : {}),
+                ...(input.headers?.length ? { headers: input.headers } : {}),
+            };
+            payload = await this.request("/api/tx", {
+                method: "POST",
+                body: JSON.stringify(body),
+            });
+        }
+
+        const root = asRecord(payload);
+        const data = asRecord(root.data);
+        const messageId = typeof data.message_id === "string"
+            ? data.message_id
+            : typeof root.messageId === "string"
+                ? root.messageId
+                : null;
+        return { messageId, raw: payload };
+    }
+
     async findByEmail(email: string): Promise<ListmonkSubscriber | null> {
         const normalizedEmail = normalizeListmonkEmail(email);
         const query = buildListmonkEmailQuery(normalizedEmail);
-        const payload = await this.request(`/api/subscribers?${new URLSearchParams({ query, page: "1", per_page: "20" })}`);
+        const payload = await this.request(`/api/subscribers?${new URLSearchParams({ query, page: "1", per_page: "20" })}`, { cache: "no-store" });
         return readSubscriberList(payload).find((subscriber) => normalizeListmonkEmail(subscriber.email) === normalizedEmail) || null;
     }
 
@@ -401,7 +801,7 @@ export class ListmonkClient {
         input: Omit<ListmonkSubscriber, "id">,
         options: { removeListIds?: number[]; requiredSyncOwner?: "energdive" }
     ): Promise<{ subscriber: ListmonkSubscriber; action: "updated" | "skipped_blocklisted" | "skipped_unowned" }> {
-        if (isBlocklisted(existing)) return { subscriber: existing, action: "skipped_blocklisted" };
+        if (isListmonkSubscriberSuppressed(existing, this.config)) return { subscriber: existing, action: "skipped_blocklisted" };
         if (options.requiredSyncOwner && !isEnergdiveOwned(existing)) {
             reportListmonkReconciliationIssue({
                 type: existing.attribs?.sync_owner ? "ownership_conflict" : "ownership_marker_missing",

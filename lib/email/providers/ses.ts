@@ -210,8 +210,8 @@ export class SesEmailProvider implements TransactionalEmailProvider {
         }
 
         const sender = message.sender || {
-            email: process.env.FROM_EMAIL || DEFAULT_FROM_EMAIL,
-            name: process.env.FROM_NAME || DEFAULT_FROM_NAME,
+            email: process.env.SES_FROM_EMAIL || process.env.FROM_EMAIL || DEFAULT_FROM_EMAIL,
+            name: process.env.SES_FROM_NAME || process.env.FROM_NAME || DEFAULT_FROM_NAME,
         };
         const recipientNamePolicy = message.recipientNamePolicy || "default";
         let messageBytes = Buffer.byteLength(message.subject, "utf8")

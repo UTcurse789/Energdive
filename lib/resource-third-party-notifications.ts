@@ -1,5 +1,5 @@
 import { query } from "@/lib/db";
-import { sendBrevoTemplateEmail } from "@/lib/brevo-template-email";
+import { emailService } from "@/lib/email/index";
 
 type ThirdPartyResource = {
   slug: string;
@@ -48,7 +48,22 @@ export type ThirdPartyResourceEmailResult = {
   reason?: string;
 };
 
-const DEFAULT_TEMPLATE_ID = 35;
+const DEFAULT_TEMPLATE_ID = 0;
+const FROM_EMAIL =
+  process.env.SES_FROM_EMAIL ||
+  process.env.FROM_EMAIL ||
+  "no-reply@info.energdive.com";
+const FROM_NAME =
+  process.env.SES_FROM_NAME || process.env.FROM_NAME || "ENERGDIVE";
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function cleanString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -72,9 +87,9 @@ function parseEmailList(value?: string | null) {
 }
 
 function getTemplateId() {
-  const raw = process.env.BREVO_THIRD_PARTY_RESOURCE_TEMPLATE_ID;
+  const raw = process.env.THIRD_PARTY_RESOURCE_TEMPLATE_ID;
   const parsed = Number(raw || DEFAULT_TEMPLATE_ID);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_TEMPLATE_ID;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_TEMPLATE_ID;
 }
 
 function getMappedRecipients(showCode: string) {
@@ -153,6 +168,63 @@ function buildTemplateParams(input: ThirdPartyResourceEmailInput) {
     downloaded_at: formatDownloadedAt(input.downloadedAt),
     landing_page_url: input.landingPageUrl || "",
   };
+}
+
+function buildThirdPartyNotificationEmail(
+  params: ReturnType<typeof buildTemplateParams>
+) {
+  const eventLabel = params.resource_event_name || params.resource_show || "Resource Hub";
+  const subject = `[ENERGDIVE] Resource Download: ${params.resource_title}`;
+  const locationParts = [params.user_city, params.user_region, params.user_country]
+    .filter(Boolean)
+    .join(", ");
+
+  const candidateRows: Array<[string, string]> = [
+    ["Resource Title", String(params.resource_title || "")],
+    ["Resource Slug", String(params.resource_slug || "")],
+    ["Resource Type", String(params.resource_type || "")],
+    ["Show / Event", String(eventLabel)],
+    ["Year", String(params.resource_year || "")],
+    ["File Name", String(params.resource_file_name || "")],
+    ["Downloader Name", String(params.user_name || "")],
+    ["Downloader Email", String(params.user_email || "")],
+    ["Phone", String(params.user_phone || "")],
+    ["Company", String(params.user_company || "")],
+    ["Job Title", String(params.user_job_title || "")],
+    ["Location", locationParts],
+    ["Download Source", String(params.download_source || "")],
+    ["Downloaded At", String(params.downloaded_at || "")],
+    ["Landing Page URL", String(params.landing_page_url || "")],
+  ];
+  const rows = candidateRows.filter(([, val]) => Boolean(val));
+
+  const htmlRows = rows
+    .map(
+      ([label, val]) =>
+        `<tr><td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;color:#111827;width:180px;">${escapeHtml(label)}</td><td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;color:#374151;">${escapeHtml(val)}</td></tr>`
+    )
+    .join("");
+
+  const htmlContent = `<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;background:#f8fafc;padding:24px;color:#111827;">
+  <div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
+    <div style="background:#0f172a;color:#ffffff;padding:16px 24px;">
+      <h2 style="margin:0;font-size:18px;">Resource Download Notification</h2>
+      <p style="margin:4px 0 0;font-size:13px;color:#cbd5e1;">${escapeHtml(eventLabel)}</p>
+    </div>
+    <div style="padding:20px 24px;">
+      <p style="margin:0 0 16px;font-size:14px;color:#374151;">A visitor downloaded a tracked resource on ENERGDIVE.</p>
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">${htmlRows}</table>
+    </div>
+  </div>
+</body></html>`;
+
+  const textContent = [
+    `Resource Download Notification (${eventLabel})`,
+    "",
+    ...rows.map(([label, val]) => `${label}: ${val}`),
+  ].join("\n");
+
+  return { subject, htmlContent, textContent };
 }
 
 async function recordNotification({
@@ -240,12 +312,16 @@ export async function sendThirdPartyResourceDownloadEmails(
 
   const results: ThirdPartyResourceEmailResult[] = [];
 
+  const emailPayload = buildThirdPartyNotificationEmail(params);
+
   for (const recipientEmail of recipients) {
     try {
-      const response = await sendBrevoTemplateEmail({
+      const response = await emailService.send({
+        sender: { email: FROM_EMAIL, name: FROM_NAME },
         to: [{ email: recipientEmail }],
-        templateId,
-        params,
+        subject: emailPayload.subject,
+        htmlContent: emailPayload.htmlContent,
+        textContent: emailPayload.textContent,
         tags: ["resource-download", "third-party-resource"],
       });
 

@@ -12,10 +12,14 @@
  *   Step 5: Day 6    11:00 AM IST — Urgency
  */
 
-const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
-const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
-const FROM_EMAIL = process.env.FROM_EMAIL || "no-reply@info.energdive.com";
-const FROM_NAME = process.env.FROM_NAME || "ENERGDIVE";
+import { emailService } from "./email/index";
+
+const FROM_EMAIL =
+    process.env.SES_FROM_EMAIL ||
+    process.env.FROM_EMAIL ||
+    "no-reply@info.energdive.com";
+const FROM_NAME =
+    process.env.SES_FROM_NAME || process.env.FROM_NAME || "ENERGDIVE";
 
 export interface DripEmailParams {
     to: string;
@@ -233,11 +237,6 @@ const TEMPLATES: Record<number, (name: string, magicLink: string, declineLink: s
 };
 
 export async function sendDripEmail(params: DripEmailParams): Promise<void> {
-    if (!BREVO_API_KEY) {
-        console.error("[DRIP] BREVO_API_KEY not set — skipping");
-        return;
-    }
-
     const step = params.step;
     if (step < 1 || step > 5) {
         console.error(`[DRIP] Invalid step: ${step}`);
@@ -248,29 +247,17 @@ export async function sendDripEmail(params: DripEmailParams): Promise<void> {
     const bodyContent = TEMPLATES[step](params.name, params.magicLink, params.declineLink);
     const htmlContent = emailWrapper(subject, bodyContent, params.to);
 
-    const body = {
+    const result = await emailService.send({
         sender: { name: FROM_NAME, email: FROM_EMAIL },
         to: [{ email: params.to, name: params.name || params.to }],
         subject,
         htmlContent,
-    };
-
-    const res = await fetch(BREVO_API_URL, {
-        method: "POST",
-        headers: {
-            "api-key": BREVO_API_KEY,
-            "Content-Type": "application/json",
-            Accept: "application/json",
-        },
-        body: JSON.stringify(body),
+        tags: ["onboarding-drip", `drip-step-${step}`],
     });
 
-    if (!res.ok) {
-        const errorText = await res.text();
-        throw new Error(`Brevo API ${res.status}: ${errorText}`);
-    }
-
-    console.log(`[DRIP] Sent step ${step} to ${params.to}`);
+    console.log(
+        `[DRIP] Sent step ${step} to ${params.to}${result.messageId ? ` (${result.messageId})` : ""}`
+    );
 }
 
 // ── Drip Schedule Calculator ─────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 export { emailService, EmailService } from "./email-service";
-export { BrevoEmailProvider } from "./providers/brevo";
 export { SesEmailProvider } from "./providers/ses";
+export { ListmonkMarketingEmailProvider } from "./providers/listmonk";
+export { MarketingEmailService, marketingEmailService } from "./marketing-email-service";
 export type {
     EmailAttachment,
     EmailDeliveryCertainty,
@@ -10,6 +11,9 @@ export type {
     EmailRecipient,
     EmailSendResult,
     HostedTemplate,
+    MarketingCampaignMessage,
+    MarketingCampaignSendResult,
+    MarketingEmailProvider,
     TransactionalEmailProvider,
 } from "./types";
 export { EmailProviderError } from "./types";

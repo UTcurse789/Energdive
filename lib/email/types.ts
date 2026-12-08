@@ -25,7 +25,7 @@ export type RecipientNamePolicy = "default" | "omit-when-absent";
 /** Controls parsing requirements for successful provider responses. */
 export type SuccessResponseMode = "json" | "accept-any-success";
 
-export type EmailProviderName = "brevo" | "ses";
+export type EmailProviderName = "ses";
 
 /**
  * Provider-neutral outbound transactional message.
@@ -88,4 +88,32 @@ export class EmailProviderError extends Error {
 
 export interface TransactionalEmailProvider {
     send(message: EmailMessage): Promise<EmailSendResult>;
+}
+
+export type MarketingCampaignMessage = {
+    name: string;
+    subject: string;
+    lists: number[];
+    htmlContent: string;
+    textContent?: string;
+    contentType?: "html" | "richtext" | "markdown" | "plain" | "visual";
+    type?: "regular" | "optin";
+    sender?: EmailRecipient;
+    replyTo?: EmailRecipient[];
+    templateId?: number;
+    tags?: string[];
+    sendAt?: string;
+};
+
+export type MarketingCampaignSendResult = {
+    provider: string;
+    campaignId: number;
+    status: string;
+    lists: number[];
+    raw: unknown;
+};
+
+export interface MarketingEmailProvider {
+    send(message: EmailMessage): Promise<EmailSendResult>;
+    sendCampaign(campaign: MarketingCampaignMessage): Promise<MarketingCampaignSendResult>;
 }

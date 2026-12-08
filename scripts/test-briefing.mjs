@@ -75,9 +75,9 @@ test("weekly weekday, reporting start and send time are configurable and reject 
 });
 
 test("list membership cannot force explicit weekly preferences onto a daily schedule", async () => {
-    const h = harness({ recipients: [subscriber("reader@example.test", null)], contacts: [{ email: "reader@example.test", listIds: [24], attributes: { FREQUENCY: "Weekly x1" } }] });
+    const h = harness({ recipients: [subscriber("reader@example.test", null)], contacts: [{ id: 1, email: "reader@example.test", status: "enabled", lists: [3], attribs: { preferred_frequency: "Weekly x1" } }] });
     assert.equal((await h.run()).sent, 0);
-    const local = harness({ recipients: [subscriber("reader@example.test", "weekly", { id: 2, source: "user" })], contacts: [{ email: "reader@example.test", attributes: { FREQUENCY: "Daily" } }] });
+    const local = harness({ recipients: [subscriber("reader@example.test", "weekly", { id: 2, source: "user" })], contacts: [{ id: 2, email: "reader@example.test", status: "enabled", lists: [4], attribs: { preferred_frequency: "Daily" } }] });
     assert.equal((await local.run()).sent, 0);
 });
 
@@ -112,8 +112,8 @@ test("overlapping jobs atomically claim one delivery", async () => {
 
 test("unsubscribe, blacklist and changed frequency are rechecked after queueing", async () => {
     for (const change of [state => state.blocked.add("reader@example.test"),
-        state => state.contacts.push({ email: "reader@example.test", emailBlacklisted: true }),
-        state => state.contacts.push({ email: "reader@example.test", listIds: [8] }),
+        state => state.contacts.push({ id: 10, email: "reader@example.test", status: "blocklisted", lists: [3] }),
+        state => state.contacts.push({ id: 11, email: "reader@example.test", status: "enabled", lists: [5] }),
         state => { state.recipients[0].preferred_frequency = "weekly"; }, state => { state.recipients.length = 0; }]) {
         const h = harness({ onQuery(sql, _params, state) { if (sql.startsWith("INSERT INTO briefing_deliveries")) change(state); } });
         assert.equal((await h.run()).sent, 0); assert.equal(h.state.smtpCalls.length, 0); assert.equal([...h.state.deliveries.values()][0].status, "blocked");
@@ -146,17 +146,17 @@ test("definite rejection retries the same edition; transport uncertainty never a
     }
 });
 
-test("digest dispatch uses the Brevo marketing route even when EMAIL_PROVIDER selects SES", async () => {
+test("digest dispatch uses the Listmonk marketing route even when EMAIL_PROVIDER selects SES", async () => {
     const h = harness({ env: { EMAIL_PROVIDER: "ses" } });
     assert.equal((await h.run()).sent, 1);
-    assert.deepEqual(h.state.marketingProviders, ["brevo"]);
+    assert.deepEqual(h.state.marketingProviders, ["listmonk"]);
     assert.equal(h.state.smtpCalls.length, 1);
 });
 
 test("structured provider certainty controls digest state without provider-specific strings", async () => {
     for (const [provider, deliveryCertainty, expectedStatus] of [
-        ["ses", "not-accepted", "retryable"],
-        ["brevo", "unknown", "uncertain"],
+        ["listmonk", "not-accepted", "retryable"],
+        ["listmonk", "unknown", "uncertain"],
     ]) {
         const h = harness({ smtpOutcomes: [{ provider, code: "provider_error", deliveryCertainty, message: "non-Brevo-shaped failure" }] });
         assert.equal((await h.run()).errors, 1);
@@ -277,7 +277,7 @@ test("duplicate placeholder names cannot overwrite a valid greeting or frequency
     const rows = dedupeSubscribers([
         subscriber("reader@example.test", "weekly", { id: 1, source: "user", first_name: "Anita Sharma" }),
         subscriber("reader@example.test", "weekly", { id: 2, source: "user", first_name: "NULL" }),
-        subscriber("reader@example.test", "daily", { id: 0, source: "brevo", first_name: "undefined" }),
+        subscriber("reader@example.test", "daily", { id: 0, source: "listmonk", first_name: "undefined" }),
     ]);
     assert.equal(rows.length, 1); assert.equal(rows[0].first_name, "Anita"); assert.equal(rows[0].preferred_frequency, "weekly");
 });
