@@ -901,7 +901,7 @@ export interface AbstractSubmissionAdminNotificationPayload {
 export async function sendAbstractSubmissionAdminNotification(
     payload: AbstractSubmissionAdminNotificationPayload
 ): Promise<void> {
-    const adminEmails = ["Kunal@itenmedia.in", "mrinmoy@energdive.com"];
+    const adminEmails = ["Kunal@itenmedia.in", "manvi@energdive.com"];
     const subject = `New Abstract Submission: ${payload.title}`;
 
     const htmlContent = `

@@ -90,8 +90,10 @@ export default function VideosPage() {
                 } while (page <= pageCount);
 
                 const mappedData: Video[] = allData
-                    .filter((item): item is StrapiVideo & { youtubeId: string } =>
-                        typeof item.youtubeId === "string" && item.youtubeId.trim().length > 0
+                    .filter(
+                        (item): item is typeof item & { youtubeId: string } =>
+                            typeof item.youtubeId === "string" &&
+                            item.youtubeId.trim().length > 0
                     )
                     .map((item) => {
                         // Fallback: If Strapi thumbnail is null, use YouTube's image service
