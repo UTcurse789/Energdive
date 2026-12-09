@@ -80,7 +80,7 @@ export default function DashboardShell({
 
     const refreshProfile = useCallback(async () => {
         try {
-            const res = await fetch("/api/user/profile");
+            const res = await fetch("/api/user/profile", { cache: "no-store" });
             if (!res.ok) return;
             const data = await res.json();
             if (data.exists) setProfile(data.user);

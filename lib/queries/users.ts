@@ -326,10 +326,15 @@ export async function saveOnboardingProfile(
  */
 export async function getUserProfile(
     clerkId: string,
-    email?: string | null
+    _email?: string | null
 ): Promise<UserProfile | null> {
     try {
-        // 1. User + industry join
+        // Retained temporarily for call-site compatibility while all profile
+        // reads are migrated to the Clerk-ID-only contract.
+        void _email;
+        // 1. User + industry join. Clerk ID is the authenticated identity.
+        // Never read a profile by email here: a stale/duplicate email row must
+        // not be able to appear as the signed-in user's dashboard profile.
         const userResult = await query(
             `SELECT
                 u.id, u.clerk_id, u.email,
@@ -349,18 +354,8 @@ export async function getUserProfile(
             LEFT JOIN industry ind       ON ui.industry_id = ind.id
             LEFT JOIN sub_industries si  ON ui.sub_industry_id = si.id
             WHERE u.clerk_id = $1
-               OR ($2::text IS NOT NULL AND LOWER(u.email) = LOWER($2::text))
-            ORDER BY
-                CASE WHEN u.membership_id IS NOT NULL THEN 1 ELSE 0 END DESC,
-                CASE WHEN u.verification_status = 'verified' THEN 1 ELSE 0 END DESC,
-                CASE WHEN COALESCE(u.onboarding_completed, false) THEN 1 ELSE 0 END DESC,
-                CASE WHEN EXISTS (SELECT 1 FROM user_communities uc WHERE uc.user_id = u.id) THEN 1 ELSE 0 END DESC,
-                CASE WHEN EXISTS (SELECT 1 FROM user_industries ui2 WHERE ui2.user_id = u.id) THEN 1 ELSE 0 END DESC,
-                CASE WHEN u.clerk_id = $1 THEN 1 ELSE 0 END DESC,
-                u.updated_at DESC NULLS LAST,
-                u.id DESC
             LIMIT 1`,
-            [clerkId, email || null]
+            [clerkId]
         );
 
         console.log(`[getUserProfile] Query for ${clerkId} returned ${userResult.rows.length} rows`);

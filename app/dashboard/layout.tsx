@@ -7,6 +7,10 @@ import { listSavedArticles } from "@/lib/queries/saved-articles";
 import { fetchAbstractSubmissions } from "@/lib/paper-submissions-server";
 import DashboardShell from "@/components/dashboard/dashboard-shell";
 
+// User-specific shell: never allow a rendered dashboard to be reused across sessions.
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export const metadata: Metadata = {
     title: {
         default: "ENERGClub Dashboard",
@@ -14,6 +18,16 @@ export const metadata: Metadata = {
     },
     description: "Private EnergClub dashboard for members, intelligence feeds, events, and account settings.",
 };
+
+function getAbstractSubmissionState(value: unknown) {
+    const submission = value && typeof value === "object"
+        ? value as { status?: unknown; hasAcceptedFinalPaper?: unknown }
+        : {};
+    return {
+        status: String(submission.status || "").toLowerCase(),
+        hasAcceptedFinalPaper: submission.hasAcceptedFinalPaper === true,
+    };
+}
 
 export default async function DashboardLayout({
     children,
@@ -141,19 +155,24 @@ export default async function DashboardLayout({
         badgeCounts = {
             downloads: downloadsList?.length || 0,
             saved: savedList?.length || 0,
-            abstracts: (abstractsList || []).filter((a: any) => {
-                const s = String(a.status || "").toLowerCase();
-                return s !== 'accepted' && s !== 'rejected' && !a.hasAcceptedFinalPaper;
+            abstracts: (abstractsList || []).filter((abstract) => {
+                const submission = getAbstractSubmissionState(abstract);
+                return submission.status !== 'accepted' && submission.status !== 'rejected' && !submission.hasAcceptedFinalPaper;
             }).length,
-            finalPaper: (abstractsList || []).filter((a: any) => String(a.status || "").toLowerCase() === 'accepted').length,
-            resubmission: (abstractsList || []).filter((a: any) => String(a.status || "").toLowerCase() === 'rejected').length
+            finalPaper: (abstractsList || []).filter((abstract) => getAbstractSubmissionState(abstract).status === 'accepted').length,
+            resubmission: (abstractsList || []).filter((abstract) => getAbstractSubmissionState(abstract).status === 'rejected').length
         };
     } catch (err) {
         console.error("Failed to fetch badge counts:", err);
     }
 
     return (
-        <DashboardShell initialProfile={{ ...profileForShell, hasDownloads: downloadsExist }} initialBadgeCounts={badgeCounts}>
+        <DashboardShell
+            // Re-mount the client shell if a user changes within the same browser session.
+            key={userId}
+            initialProfile={{ ...profileForShell, hasDownloads: downloadsExist }}
+            initialBadgeCounts={badgeCounts}
+        >
             {children}
         </DashboardShell>
     );
