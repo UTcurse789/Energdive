@@ -60,3 +60,6 @@ dist
 
 # Local newsletter audit data and rendered verification artifacts
 /scratch/briefing-*
+
+
+/migration-input/
