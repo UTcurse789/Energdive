@@ -155,12 +155,12 @@ export default async function DashboardLayout({
         badgeCounts = {
             downloads: downloadsList?.length || 0,
             saved: savedList?.length || 0,
-            abstracts: (abstractsList || []).filter((abstract) => {
+            abstracts: (abstractsList || []).filter((abstract: unknown) => {
                 const submission = getAbstractSubmissionState(abstract);
                 return submission.status !== 'accepted' && submission.status !== 'rejected' && !submission.hasAcceptedFinalPaper;
             }).length,
-            finalPaper: (abstractsList || []).filter((abstract) => getAbstractSubmissionState(abstract).status === 'accepted').length,
-            resubmission: (abstractsList || []).filter((abstract) => getAbstractSubmissionState(abstract).status === 'rejected').length
+            finalPaper: (abstractsList || []).filter((abstract: unknown) => getAbstractSubmissionState(abstract).status === 'accepted').length,
+            resubmission: (abstractsList || []).filter((abstract: unknown) => getAbstractSubmissionState(abstract).status === 'rejected').length
         };
     } catch (err) {
         console.error("Failed to fetch badge counts:", err);
