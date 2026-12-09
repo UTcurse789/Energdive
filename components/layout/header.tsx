@@ -456,7 +456,7 @@ export function Header() {
                         </button>
 
                         {/* LEFT NAV - DESKTOP ONLY */}
-                        <nav className="hidden lg:flex items-center gap-x-3 xl:gap-x-7 flex-1">
+                        <nav className="hidden lg:flex items-center gap-x-4 xl:gap-x-6 flex-1">
 
                             {/* SECTORS */}
                             <div className="relative group cursor-pointer" onMouseEnter={() => { setActiveMenu('sectors'); setHoveredMoreItem(null); }}>
@@ -489,15 +489,16 @@ export function Header() {
                         </nav>
 
                         {/* CENTER LOGO */}
-                        <div className="flex-none px-4">
+                        <div className="flex-none px-10">
                             <Link href="/" className="flex flex-col items-center" onClick={closeAll}>
                                 <Image src="/Energdive-Logo.png" alt="EnergDive" width={220} height={45} priority className="w-[140px] md:w-[220px]" />
                             </Link>
                         </div>
 
                         {/* RIGHT NAV */}
-                        <div className="relative flex items-center gap-x-3 md:gap-x-5 xl:gap-x-7 flex-1 justify-end">
-                            <nav className="hidden sm:flex items-center gap-x-3 md:gap-x-5 xl:gap-x-7">
+                        <div className="relative flex items-center gap-x-2 md:gap-x-3 xl:gap-x-4 flex-1 justify-end">
+                            <nav className="hidden sm:flex items-center gap-x-2 md:gap-x-3 xl:gap-x-4">
+                                <Link href="/energdive-events" className="rounded-full bg-[#00A651]/10 px-3 py-1.5 text-[11px] xl:text-[12px] font-black uppercase tracking-[1px] text-[#008b45] transition-colors hover:bg-[#00A651] hover:text-white whitespace-nowrap" onClick={closeMenus}>ENERGDIVE EVENTS</Link>
                                 <Link href="/energclub" target="_blank" className="text-[12px] xl:text-[13px] font-bold uppercase tracking-[1px] hover:opacity-70 whitespace-nowrap" onClick={closeMenus}>ENERGCLUB</Link>
                                 
                                 {/* <Link href="/marketplace" className="text-[12px] xl:text-[13px] font-bold uppercase tracking-[1px] hover:opacity-70 whitespace-nowrap" onClick={closeMenus}>MARKETPLACE</Link> */}
@@ -1521,6 +1522,9 @@ export function Header() {
                                         ENERGYJOBS
                                         <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#00A651]" />
                                     </Link> */}
+                                    <Link href="/energdive-events" onClick={closeAll} className="mx-4 my-2 rounded-lg bg-[#00A651]/10 px-2 py-3 text-[13px] font-black uppercase tracking-[1px] text-[#008b45] hover:bg-[#00A651] hover:text-white transition-colors block">
+                                        ENERGDIVE EVENTS
+                                    </Link>
                                     <Link href="/energclub" onClick={closeAll} className="px-6 py-4 text-[13px] font-bold uppercase tracking-[1px] hover:bg-gray-50 transition-colors block">
                                         ENERGCLUB
                                     </Link>

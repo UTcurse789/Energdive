@@ -8,6 +8,7 @@ import { syncEnrichedLead } from "@/lib/lead-sync-orchestrator";
 import { logConsent, extractIpAddress, updateUserConsentFields } from "@/lib/consent-logger";
 import { resolveDataSource } from "@/lib/data-provenance";
 import { getPostHogClient } from "@/lib/posthog-server";
+import { syncRegisteredUserToListmonk } from "@/lib/listmonk";
 
 /**
  * POST /api/onboarding/submit
@@ -16,6 +17,14 @@ import { getPostHogClient } from "@/lib/posthog-server";
  */
 export async function POST(req: Request) {
     try {
+        const mockExternalServices =
+            process.env.NODE_ENV !== "production" &&
+            process.env.LOCAL_SUBSCRIBE_MOCK_EXTERNALS === "true";
+
+        const allowLocalListmonkTest =
+            process.env.NODE_ENV !== "production" &&
+            process.env.LOCAL_SUBSCRIBE_TEST_LISTMONK === "true";
+
         const { userId } = await auth();
         if (!userId) {
             return NextResponse.json(
@@ -189,6 +198,9 @@ export async function POST(req: Request) {
                 const isDummyEmail = syncEmail?.endsWith('@phone.energdive.com');
                 const canSyncExternally = !isDummyEmail;
 
+                if (mockExternalServices) {
+                    console.log("[ONBOARDING] External marketing integrations mocked for local test");
+                }
 
                 if (!canSyncExternally) {
                     console.warn(`[ONBOARDING] Skipping Brevo/Zoho sync — dummy email detected: ${syncEmail}`);
@@ -197,7 +209,7 @@ export async function POST(req: Request) {
                 }
 
                 // ── Send Welcome Email (only if real email) ────────────────
-                if (!isDummyEmail) {
+                if (!isDummyEmail && !mockExternalServices) {
                     try {
                         await sendWelcomeEmail(
                             syncEmail,
@@ -236,18 +248,22 @@ export async function POST(req: Request) {
                                 body.firstName ||
                                 "Member";
 
-                            await sendMembershipWelcomeCardEmail(
-                                syncEmail,
-                                memberName,
-                                membershipId,
-                                {
-                                    company: fullUser.organization || body.organization || null,
-                                    community: primaryCommunity,
-                                    joinedAt: fullUser.created_at || new Date(),
-                                    accessToken,
-                                }
-                            );
-                            console.log("âœ… Membership card email sent to:", syncEmail);
+                            if (!mockExternalServices) {
+                                await sendMembershipWelcomeCardEmail(
+                                    syncEmail,
+                                    memberName,
+                                    membershipId,
+                                    {
+                                        company: fullUser.organization || body.organization || null,
+                                        community: primaryCommunity,
+                                        joinedAt: fullUser.created_at || new Date(),
+                                        accessToken,
+                                    }
+                                );
+                            }
+                            if (!mockExternalServices) {
+                                console.log("âœ… Membership card email sent to:", syncEmail);
+                            }
                         } else {
                             console.warn("[ONBOARDING] Membership card email skipped: membership_id missing");
                         }
@@ -256,7 +272,7 @@ export async function POST(req: Request) {
                     }
                 }
 
-                if (canSyncExternally) {
+                if (canSyncExternally && !mockExternalServices) {
                     try {
                         const syncResult = await syncEnrichedLead(
                             { ...fullUser, email: syncEmail, clerk_id: userId },
@@ -272,34 +288,47 @@ export async function POST(req: Request) {
                     }
                 }
 
-                const distinctId = syncEmail || body.email;
-                getPostHogClient().capture({
-                    distinctId,
-                    event: "onboarding_completed",
-                    properties: {
-                        email: distinctId,
-                        job_title: body.jobTitle || null,
-                        organization: body.organization || null,
-                        country: body.country || null,
-                        community_count: body.communitySelections?.length || 0,
-                        preferred_frequency: body.preferredFrequency || null,
-                        utm_source: utmSource,
-                        utm_medium: utmMedium,
-                        utm_campaign: utmCampaign,
-                    },
-                });
+                // The database commit is authoritative. Listmonk is a
+                // non-fatal post-commit marketing mirror and cannot affect
+                // onboarding, Brevo, or Zoho behavior.
+                if (!mockExternalServices || allowLocalListmonkTest) {
+                    try {
+                        await syncRegisteredUserToListmonk({ ...fullUser, email: syncEmail });
+                    } catch (listmonkErr) {
+                        console.warn("[ONBOARDING] Listmonk sync failed (non-fatal):", listmonkErr instanceof Error ? listmonkErr.name : "unknown_error");
+                    }
+                }
 
-                getPostHogClient().identify({
-                    distinctId,
-                    properties: {
-                        email: distinctId,
-                        first_name: body.firstName,
-                        last_name: body.lastName,
-                        job_title: body.jobTitle || null,
-                        organization: body.organization || null,
-                        country: body.country || null,
-                    },
-                });
+                if (!mockExternalServices) {
+                    const distinctId = syncEmail || body.email;
+                    getPostHogClient().capture({
+                        distinctId,
+                        event: "onboarding_completed",
+                        properties: {
+                            email: distinctId,
+                            job_title: body.jobTitle || null,
+                            organization: body.organization || null,
+                            country: body.country || null,
+                            community_count: body.communitySelections?.length || 0,
+                            preferred_frequency: body.preferredFrequency || null,
+                            utm_source: utmSource,
+                            utm_medium: utmMedium,
+                            utm_campaign: utmCampaign,
+                        },
+                    });
+
+                    getPostHogClient().identify({
+                        distinctId,
+                        properties: {
+                            email: distinctId,
+                            first_name: body.firstName,
+                            last_name: body.lastName,
+                            job_title: body.jobTitle || null,
+                            organization: body.organization || null,
+                            country: body.country || null,
+                        },
+                    });
+                }
 
             } catch (error) {
                 console.error("[ONBOARDING] Post-save integrations failed; profile remains complete:", error);

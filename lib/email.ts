@@ -1,14 +1,13 @@
 /**
- * Brevo (Sendinblue) transactional email utility.
- *
- * Uses the Brevo REST API to send transactional emails.
- * No SDK required — just fetch().
+ * Transactional email utility backed by AWS SES (with marketing via Listmonk).
  */
 
-const BREVO_API_KEY = process.env.BREVO_API_KEY || "";
-const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
-const FROM_EMAIL = process.env.FROM_EMAIL || "no-reply@info.energdive.com";
-const FROM_NAME = process.env.FROM_NAME || "ENERGDIVE";
+const FROM_EMAIL =
+    process.env.SES_FROM_EMAIL ||
+    process.env.FROM_EMAIL ||
+    "no-reply@info.energdive.com";
+const FROM_NAME =
+    process.env.SES_FROM_NAME || process.env.FROM_NAME || "ENERGDIVE";
 const DIGEST_FROM_EMAIL =
     process.env.DIGEST_FROM_EMAIL || "insights@updates.energdive.com";
 const DIGEST_FROM_NAME = process.env.DIGEST_FROM_NAME || "ENERGDIVE Intelligence";
@@ -18,15 +17,30 @@ import { generateMembershipCardPdf } from "./membership-pdf";
 import { getAdvertisements, getAdImageUrl } from "./api/getAdvertisements";
 import { normalizeBriefingFirstName } from "./daily-briefing-rules";
 import { consumeBriefingPermit } from "./briefing-dispatch-permit";
+import { emailService } from "./email/index";
+import { marketingEmailService } from "./email/marketing-email-service";
+import type {
+    EmailRecipient,
+    MarketingCampaignMessage,
+    MarketingCampaignSendResult,
+    RecipientNamePolicy,
+    SuccessResponseMode,
+} from "./email/types";
 
 interface SendEmailOptions {
     to: string;
     toName?: string;
+    cc?: EmailRecipient[];
+    bcc?: EmailRecipient[];
+    replyTo?: EmailRecipient | EmailRecipient[];
     subject: string;
     htmlContent: string;
+    textContent?: string;
     attachment?: { name: string; content: string }[];
     sender?: { email: string; name: string };
     tags?: string[];
+    recipientNamePolicy?: RecipientNamePolicy;
+    successResponseMode?: SuccessResponseMode;
 }
 
 interface MembershipWelcomeEmailDetails {
@@ -185,7 +199,7 @@ function buildEnergJobEmailShell(subject: string, body: string) {
 }
 
 /**
- * Send a transactional email via Brevo.
+ * Send a transactional email via AWS SES.
  * Throws on failure so callers can handle/log.
  */
 export async function sendEmail(options: SendEmailOptions): Promise<void> {
@@ -196,45 +210,72 @@ export async function sendEmail(options: SendEmailOptions): Promise<void> {
         if (!result.sent) throw new Error(`Briefing skipped: ${result.reason || result.results[0]?.reason || "unsubscribed_or_inactive"}`);
         return;
     }
-    if (!BREVO_API_KEY) {
-        if (options.tags?.includes("preference-digest")) throw new Error("BREVO_API_KEY is not configured");
-        console.error("[EMAIL] BREVO_API_KEY is not set — skipping email send");
-        return;
-    }
 
-    const body: Record<string, unknown> = {
+    const result = await emailService.send({
         sender: options.sender || { name: FROM_NAME, email: FROM_EMAIL },
         to: [{ email: options.to, name: options.toName || options.to }],
+        cc: options.cc,
+        bcc: options.bcc,
+        replyTo: options.replyTo
+            ? Array.isArray(options.replyTo)
+                ? options.replyTo
+                : [options.replyTo]
+            : undefined,
         subject: options.subject,
         htmlContent: options.htmlContent,
-    };
-    if (options.attachment && options.attachment.length > 0) {
-        body.attachment = options.attachment;
-    }
-    if (options.tags && options.tags.length > 0) {
-        body.tags = options.tags;
-    }
-
-    const res = await fetch(BREVO_API_URL, {
-        method: "POST",
-        headers: {
-            "api-key": BREVO_API_KEY,
-            "Content-Type": "application/json",
-            Accept: "application/json",
-        },
-        body: JSON.stringify(body),
+        textContent: options.textContent,
+        attachments: options.attachment,
+        tags: options.tags,
+        recipientNamePolicy: options.recipientNamePolicy,
+        successResponseMode: options.successResponseMode,
     });
-
-    if (!res.ok) {
-        const errorText = await res.text();
-        throw new Error(`Brevo API ${res.status}: ${errorText}`);
-    }
-
-    const result = (await res.json()) as { messageId?: string };
     console.log(
         `[EMAIL] Sent "${options.subject}" to ${options.to}${result.messageId ? ` (${result.messageId})` : ""
         }`
     );
+}
+
+/**
+ * Send marketing email through its explicitly configured marketing provider.
+ * This deliberately does not inherit EMAIL_PROVIDER, which is reserved for
+ * transactional and operational delivery.
+ */
+export async function sendMarketingEmail(options: SendEmailOptions): Promise<void> {
+    // Preserve the digest worker's one-use permit and its legacy compatibility
+    // behavior for callers that try to dispatch a saved digest directly.
+    if (options.tags?.includes("preference-digest") && !consumeBriefingPermit(options)) {
+        const frequency = options.tags.find(tag => tag.startsWith("digest-"))?.slice(7) || "daily";
+        const { processPreferenceDigests } = await import("./preference-digests");
+        const result = await processPreferenceDigests({ email: options.to, frequency });
+        if (!result.sent) throw new Error(`Briefing skipped: ${result.reason || result.results[0]?.reason || "unsubscribed_or_inactive"}`);
+        return;
+    }
+
+    const result = await marketingEmailService.send({
+        sender: options.sender || { name: FROM_NAME, email: FROM_EMAIL },
+        to: [{ email: options.to, name: options.toName || options.to }],
+        subject: options.subject,
+        htmlContent: options.htmlContent,
+        attachments: options.attachment,
+        tags: options.tags,
+    });
+    console.log(
+        `[EMAIL] Sent "${options.subject}" to ${options.to}${result.messageId ? ` (${result.messageId})` : ""
+        }`
+    );
+}
+
+/**
+ * Create and start (or schedule) a marketing campaign through Listmonk.
+ */
+export async function sendMarketingCampaign(
+    campaign: MarketingCampaignMessage
+): Promise<MarketingCampaignSendResult> {
+    const result = await marketingEmailService.sendCampaign(campaign);
+    console.log(
+        `[EMAIL] Marketing campaign "${campaign.name}" (${result.campaignId}) status=${result.status} lists=[${result.lists.join(",")}]`
+    );
+    return result;
 }
 
 export async function sendResourceReadyEmail(
@@ -891,7 +932,7 @@ export interface AbstractSubmissionAdminNotificationPayload {
 export async function sendAbstractSubmissionAdminNotification(
     payload: AbstractSubmissionAdminNotificationPayload
 ): Promise<void> {
-    const adminEmails = ["Kunal@itenmedia.in", "mrinmoy@energdive.com"];
+    const adminEmails = ["Kunal@itenmedia.in", "manvi@energdive.com"];
     const subject = `New Abstract Submission: ${payload.title}`;
 
     const htmlContent = `
@@ -1284,7 +1325,7 @@ export async function sendNewsletterSubscriptionThanksEmail(to: string): Promise
 </body>
 </html>`;
 
-    await sendEmail({
+    await sendMarketingEmail({
         to,
         toName: to,
         subject,

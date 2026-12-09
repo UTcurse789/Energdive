@@ -1,7 +1,6 @@
 export const DIGEST_FREQUENCY_OPTIONS = [
     { value: "daily", label: "Daily" },
     { value: "weekly", label: "Weekly" },
-    { value: "monthly", label: "Monthly" },
 ] as const;
 
 export const DIGEST_FORMAT_OPTIONS = [

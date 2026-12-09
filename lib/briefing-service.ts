@@ -5,8 +5,9 @@ import { buildBriefingSections, fetchBriefingContents } from "./briefing-content
 import { currentBriefingSubscriber, discoverBriefingSubscribers, subscriberFrequency, type BriefingSubscriber } from "./briefing-subscribers";
 import { claimBriefingDelivery, expireOldBriefingDeliveries, finishBriefingDelivery, getOrCreateBriefingEdition, preserveOriginalPublicationDates, queueBriefingDelivery, type BriefingEdition } from "./briefing-store";
 import { fetchBriefingEvents, loadBriefingExtras } from "./briefing-extras";
-import { renderPreferenceDigestEmail, sendEmail } from "./email";
+import { renderPreferenceDigestEmail, sendMarketingEmail } from "./email";
 import { permitClaimedBriefing } from "./briefing-dispatch-permit";
+import { EmailProviderError } from "./email/types";
 import type { ProcessDigestsOptions, ProcessDigestsResult, PreviewDigestOptions, PreviewDigestResult, DigestItem } from "./briefing-types";
 export type * from "./briefing-types";
 
@@ -18,6 +19,29 @@ function dueReason(row: BriefingSubscriber, frequency: string, now: Date): strin
 }
 function skipLog(reason: string, email?: string) {
     console.log(`[Briefing] Skipped${email ? ` ${email}` : ""}: ${reason}`);
+}
+
+function isStructuredProviderError(error: unknown): error is EmailProviderError {
+    return error instanceof EmailProviderError || Boolean(
+        error
+        && typeof error === "object"
+        && "provider" in error
+        && "code" in error
+        && "deliveryCertainty" in error
+    );
+}
+
+/**
+ * A retry is safe only when the provider definitively rejected the request.
+ * Preserve legacy string handling for errors produced before structured
+ * metadata was available.
+ */
+export function isDefiniteProviderRejection(error: unknown, reason: string): boolean {
+    if (isStructuredProviderError(error)) {
+        return error.deliveryCertainty === "not-accepted";
+    }
+    return /^(?:Brevo|Listmonk) API (?:400|401|403|404|422|429):/.test(reason)
+        || /^Listmonk API request failed \(HTTP (?:400|401|403|404|422|429)\)/.test(reason);
 }
 
 async function currentGate(now: Date): Promise<string | null> {
@@ -97,7 +121,7 @@ export async function processPreferenceDigests(options: ProcessDigestsOptions = 
             gate = briefingScheduleReason(kind, claimNow) || (getDailyBriefingClock(claimNow).dateKey !== edition.dateKey ? "edition_expired_Asia_Kolkata" : null);
             if (gate) throw new BriefingSkipped(gate);
             permitClaimedBriefing(message);
-            await sendEmail(message);
+            await sendMarketingEmail(message);
             accepted = true;
             await finishBriefingDelivery(row.email, edition.id, "sent");
             // The durable claim remains consumed even if these legacy audit
@@ -127,7 +151,7 @@ export async function processPreferenceDigests(options: ProcessDigestsOptions = 
                 if (claimed && edition) {
                     // Retry only a definite HTTP rejection. Timeouts, transport
                     // errors and 5xx outcomes are held for reconciliation.
-                    const safeRetry = /^Brevo API (?:400|401|403|404|422|429):/.test(reason);
+                    const safeRetry = isDefiniteProviderRejection(error, reason);
                     await finishBriefingDelivery(row.email, edition.id, safeRetry ? "retryable" : "uncertain", reason);
                 }
                 summary.errors++; summary.success = false;
