@@ -1,8 +1,12 @@
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { updateUserProfile } from "@/lib/queries/users";
-import syncUserToBrevo from "@/lib/brevoSync";
 import { getFullUserProfile } from "@/lib/getFullUserProfile";
+import {
+    blocklistListmonkSubscriber,
+    refreshNewsletterOnlyProfileInListmonk,
+    syncRegisteredUserToListmonk,
+} from "@/lib/listmonk";
 
 /**
  * POST /api/user/update-profile
@@ -47,16 +51,30 @@ export async function POST(req: Request) {
             }
         }
 
-        // Sync updated profile to Brevo
+        // Sync updated profile to Listmonk
         try {
             const fullUser = await getFullUserProfile(userId);
             if (fullUser) {
-                await syncUserToBrevo(fullUser);
-                console.log("✅ Profile update synced to Brevo");
+                try {
+                    if (fullUser.content_digest_opted_out === true) {
+                        if (fullUser.email) {
+                            await blocklistListmonkSubscriber(fullUser.email);
+                        }
+                    } else {
+                        const registeredSync = await syncRegisteredUserToListmonk(fullUser);
+                        // A profile edit may belong to an existing newsletter-only
+                        // contact. Refresh that record only when it did not meet
+                        // the registered-user eligibility gate.
+                        if (registeredSync === "skipped_ineligible") {
+                            await refreshNewsletterOnlyProfileInListmonk(fullUser);
+                        }
+                    }
+                } catch (listmonkErr) {
+                    console.warn("[UPDATE_PROFILE] Listmonk sync failed (non-fatal):", listmonkErr instanceof Error ? listmonkErr.name : "unknown_error");
+                }
             }
-        } catch (brevoErr) {
-            console.error("❌ Brevo sync after profile update failed:", brevoErr);
-            // Don't fail the profile update if Brevo sync fails
+        } catch (profileErr) {
+            console.error("[UPDATE_PROFILE] Failed to load profile for Listmonk sync:", profileErr);
         }
 
         return NextResponse.json({ success: true });

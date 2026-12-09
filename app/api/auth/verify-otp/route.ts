@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { verifyOtp } from "@/lib/otp";
 import { markTokenUsed } from "@/lib/magic-link-db";
 import { query, getClient } from "@/lib/db";
@@ -9,6 +9,7 @@ import { logEvent } from "@/lib/system-logger";
 import { logConsent, extractIpAddress } from "@/lib/consent-logger";
 import { resolveDataSource } from "@/lib/data-provenance";
 import { issueMagicToken } from "@/lib/queries";
+import { syncRegisteredUserToListmonk } from "@/lib/listmonk";
 
 type PendingVerification = {
     id: number;
@@ -117,6 +118,7 @@ async function loadVerifiedUserSnapshot(userId: number) {
           u.state,
           u.membership_id,
           u.verification_status,
+          u.onboarding_completed,
           u.preferred_frequency,
           u.preferred_formats,
           u.source,
@@ -435,6 +437,18 @@ export async function POST(req: NextRequest) {
 
         const fullUser = await loadVerifiedUserSnapshot(userId);
         const { token: accessToken } = await issueMagicToken(userId);
+
+        // The database transaction has committed. Only a snapshot that still
+        // confirms both gates can enter the non-fatal Listmonk member sync.
+        if (fullUser?.onboarding_completed === true && fullUser.verification_status === "verified") {
+            after(async () => {
+                try {
+                    await syncRegisteredUserToListmonk(fullUser);
+                } catch (listmonkError) {
+                    console.warn(`[VERIFY-OTP:${requestId}] Listmonk sync failed (non-fatal):`, listmonkError instanceof Error ? listmonkError.name : "unknown_error");
+                }
+            });
+        }
 
         // Fetch UTMs from pending_verifications or users table
         let pvUtmSource: string | undefined;
