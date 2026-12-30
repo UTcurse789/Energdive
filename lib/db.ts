@@ -19,6 +19,10 @@ function createPool(): Pool {
         process.env.NODE_ENV !== "production" &&
         /^postgres(ql)?:\/\/(.*@)?(localhost|127\.0\.0\.1)(:\d+)?\//i.test(connectionString);
 
+    if (process.env.NODE_ENV === "development" && process.env.LOCAL_SUBSCRIBE_MOCK_EXTERNALS === "true" && !isLocalDatabase) {
+        throw new Error("Local onboarding tests require a loopback PostgreSQL database. Check .env.local and restart the development server.");
+    }
+
     const pool = new Pool({
         connectionString,
         ssl: isLocalDatabase

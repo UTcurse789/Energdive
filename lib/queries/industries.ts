@@ -23,8 +23,7 @@ import { unstable_cache } from "next/cache";
  * Returns all industries with nested sub_industries.
  * Optimized with single query + Next.js Data Cache.
  */
-export const getIndustriesWithSubs = unstable_cache(
-    async (): Promise<Industry[]> => {
+async function loadIndustriesWithSubs(): Promise<Industry[]> {
         const result = await query<{
             industry_id: number;
             industry_name: string;
@@ -64,7 +63,13 @@ export const getIndustriesWithSubs = unstable_cache(
         }
 
         return Array.from(map.values());
-    },
+}
+
+// In development, load the current local taxonomy rather than cached fixture data.
+export const getIndustriesWithSubs = process.env.NODE_ENV === "development"
+    ? loadIndustriesWithSubs
+    : unstable_cache(
+    loadIndustriesWithSubs,
     ["master-industries"],
     {
         revalidate: 3600,

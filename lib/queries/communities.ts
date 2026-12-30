@@ -23,8 +23,7 @@ import { unstable_cache } from "next/cache";
  * Returns all communities with nested sub_communities.
  * Optimized with single query + Next.js Data Cache.
  */
-export const getCommunitiesWithSubs = unstable_cache(
-    async (): Promise<Community[]> => {
+async function loadCommunitiesWithSubs(): Promise<Community[]> {
         const result = await query<{
             community_id: number;
             community_name: string;
@@ -64,7 +63,13 @@ export const getCommunitiesWithSubs = unstable_cache(
         }
 
         return Array.from(map.values());
-    },
+}
+
+// In development, load the current local taxonomy rather than cached fixture data.
+export const getCommunitiesWithSubs = process.env.NODE_ENV === "development"
+    ? loadCommunitiesWithSubs
+    : unstable_cache(
+    loadCommunitiesWithSubs,
     ["master-communities"], // Cache key
     {
         revalidate: 3600, // Revalidate every hour
