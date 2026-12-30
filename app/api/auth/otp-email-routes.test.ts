@@ -78,6 +78,8 @@ for (const [name, file] of [
         assert.deepEqual(await response.json(), { success: true });
         assert.equal(route.sent.length, 1);
         assert.equal(JSON.stringify(route.sent[0].to), JSON.stringify([{ email: "member@example.test" }]));
+        assert.ok(!String(route.sent[0].subject).includes("654321"), "OTP must not leak into SES/Sessy subject metadata");
+        assert.ok(String(route.sent[0].htmlContent).includes("654321"), "OTP remains in the actual email body");
         assert.equal(route.sent[0].recipientNamePolicy, "omit-when-absent");
         assert.equal(route.sent[0].successResponseMode, "accept-any-success");
     });

@@ -114,7 +114,7 @@ export async function POST(req: Request) {
             await emailService.send({
                 sender: { name: FROM_NAME, email: FROM_EMAIL },
                 to: [{ email: normalizedEmail }],
-                subject: `${otp} — Your EnergDive Verification Code`,
+                subject: "Your ENERGDIVE verification code",
                 htmlContent,
                 recipientNamePolicy: "omit-when-absent",
                 successResponseMode: "accept-any-success",
