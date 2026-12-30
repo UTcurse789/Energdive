@@ -354,4 +354,36 @@ FROM communities
 WHERE name = 'Local Test Community'
 ON CONFLICT (community_id, name) DO NOTHING;
 
+
+-- Local dashboard download and saved-article badges.
+-- Migration 017: Create user_downloads tracking table
+CREATE TABLE IF NOT EXISTS user_downloads (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    paper_slug VARCHAR(255) NOT NULL,
+    paper_title TEXT NOT NULL,
+    pdf_url TEXT NOT NULL,
+    downloaded_at TIMESTAMPTZ DEFAULT NOW(),
+    CONSTRAINT unique_user_paper_download UNIQUE (user_id, paper_slug)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_downloads_user ON user_downloads(user_id, downloaded_at DESC);
+ALTER TABLE user_downloads ADD COLUMN IF NOT EXISTS item_type TEXT NOT NULL DEFAULT 'paper';
+
+CREATE TABLE IF NOT EXISTS saved_articles (
+  id         SERIAL PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title      TEXT NOT NULL,
+  url        TEXT NOT NULL,
+  saved_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_articles_user_url
+  ON saved_articles (user_id, url);
+
+CREATE INDEX IF NOT EXISTS idx_saved_articles_user_saved_at
+  ON saved_articles (user_id, saved_at DESC);
+
 COMMIT;
