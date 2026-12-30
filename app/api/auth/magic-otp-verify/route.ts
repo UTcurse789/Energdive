@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { verifyOtp } from "@/lib/otp-store";
+import { consumeEmailOtp } from "@/lib/scoped-email-otp";
 import { clerkClient } from "@clerk/nextjs/server";
 import { getUserByInternalId, writePendingCommunities } from "@/lib/queries/users";
 import { syncVerifiedUserToBrevo } from "@/lib/brevoSync";
@@ -15,7 +15,7 @@ import { logEvent } from "@/lib/system-logger";
  * Called from /verify-access after the user enters their OTP.
  *
  * On success:
- *   1. Verifies the in-memory OTP (keyed by email).
+ *   1. Verifies a database-backed OTP scoped to the email address.
  *   2. Marks the user as verified in the DB (verification_status = 'verified').
  *      This triggers the DB trigger that auto-assigns membership_id.
  *   3. Creates a Clerk sign-in ticket so the browser can establish a session.
@@ -42,34 +42,24 @@ export async function POST(req: Request) {
             utm_content
         } = await req.json();
 
-        if (!email || !otp || !userId) {
-            return NextResponse.json(
-                { error: "email, otp, and userId are required" },
-                { status: 400 }
-            );
+        if (typeof email !== "string" || typeof otp !== "string" || !Number.isSafeInteger(Number(userId)) || Number(userId) <= 0) {
+            return NextResponse.json({ error: "Invalid verification request" }, { status: 400 });
         }
 
         const normalizedEmail = email.trim().toLowerCase();
-        log(`Verifying OTP for: ${normalizedEmail}, userId: ${userId}`);
-
-        // ── Step 1: Verify OTP (keyed by email, in-memory store) ─────────────
-        const isValid = verifyOtp(normalizedEmail, otp);
-        if (!isValid) {
-            return NextResponse.json(
-                { error: "Invalid or expired OTP. Please request a new code." },
-                { status: 400 }
-            );
+        const user = await getUserByInternalId(Number(userId));
+        if (!user || !user.clerk_id || user.email.trim().toLowerCase() !== normalizedEmail) {
+            return NextResponse.json({ error: "Invalid verification request" }, { status: 400 });
         }
 
-        log(`OTP verified for: ${normalizedEmail}`);
-
-        // ── Step 2: Look up the user record ───────────────────────────────────
-        const user = await getUserByInternalId(userId);
-        if (!user) {
-            return NextResponse.json(
-                { error: "User not found" },
-                { status: 404 }
-            );
+        // Only the verified recipient's Clerk account can receive a ticket.
+        if (!await consumeEmailOtp("magic-login", normalizedEmail, otp)) {
+            return NextResponse.json({ error: "Invalid or expired OTP. Please request a new code." }, { status: 400 });
+        }
+        const client = await clerkClient();
+        const clerkUser = await client.users.getUser(user.clerk_id);
+        if (!clerkUser.emailAddresses.some(address => address.emailAddress.trim().toLowerCase() === normalizedEmail)) {
+            return NextResponse.json({ error: "Unable to verify this account" }, { status: 409 });
         }
 
         // ── Step 3: Mark user as verified in DB ───────────────────────────────
@@ -204,7 +194,6 @@ export async function POST(req: Request) {
         );
 
         // ── Step 4: Create Clerk sign-in ticket ───────────────────────────────
-        const client = await clerkClient();
         const signInToken = await client.signInTokens.createSignInToken({
             userId: user.clerk_id,
             expiresInSeconds: 300,

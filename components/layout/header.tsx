@@ -456,7 +456,7 @@ export function Header() {
                         </button>
 
                         {/* LEFT NAV - DESKTOP ONLY */}
-                        <nav className="hidden lg:flex items-center gap-x-4 xl:gap-x-6 flex-1">
+                        <nav className="hidden lg:flex items-center gap-x-4 xl:gap-x-4 flex-1">
 
                             {/* SECTORS */}
                             <div className="relative group cursor-pointer" onMouseEnter={() => { setActiveMenu('sectors'); setHoveredMoreItem(null); }}>

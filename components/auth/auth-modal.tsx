@@ -315,38 +315,8 @@ export default function AuthModal() {
                     closeAuthModal();
                     window.location.href = redirectTarget;
                 } else if (result.status === "missing_requirements") {
-                    // Fallback to email-verify API bypass for captcha issue
-                    const emailValue = identifier.trim();
-                    const res = await fetch("/api/auth/email-verify", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ email: emailValue }),
-                    });
-                    const data = await res.json();
-
-                    if (data.success && data.token) {
-                        const ticketResult = await signIn!.create({
-                            strategy: "ticket",
-                            ticket: data.token,
-                        });
-                        if (ticketResult.createdSessionId) {
-                            if (posthog) {
-                                posthog.capture("registration_completed", {
-                                    timestamp: new Date().toISOString(),
-                                    path: window.location.pathname,
-                                });
-                            }
-                            await setActive!({ session: ticketResult.createdSessionId });
-                            closeAuthModal();
-                            window.location.href = redirectTarget;
-                            return;
-                        }
-                        setStep("complete");
-                        closeAuthModal();
-                        window.location.href = redirectTarget;
-                    } else {
-                        setError(data.error || "Could not complete sign-up. Please try again.");
-                    }
+                    setStep("identifier");
+                    setError("Additional account verification is required. Please complete the sign-up form or continue with Google.");
                 } else {
                     setError(`Verification status: ${result.status}. Please try again.`);
                 }
@@ -382,36 +352,9 @@ export default function AuthModal() {
             const errMsg = getClerkError(err).message || "";
 
             if (isNewUser && errMsg.toLowerCase().includes("already been verified")) {
-                try {
-                    const emailValue = identifier.trim();
-                    const res = await fetch("/api/auth/email-verify", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ email: emailValue }),
-                    });
-                    const data = await res.json();
-
-                    if (data.success && data.token) {
-                        const ticketResult = await signIn!.create({
-                            strategy: "ticket",
-                            ticket: data.token,
-                        });
-                        if (ticketResult.createdSessionId) {
-                            if (posthog) {
-                                posthog.capture("registration_completed", {
-                                    timestamp: new Date().toISOString(),
-                                    path: window.location.pathname,
-                                });
-                            }
-                            await setActive!({ session: ticketResult.createdSessionId });
-                            closeAuthModal();
-                            window.location.href = redirectTarget;
-                            return;
-                        }
-                    }
-                } catch (backendErr) {
-                    console.error("Backend verification fallback failed:", backendErr);
-                }
+                setStep("identifier");
+                setError("Please continue with the verified email using the sign-in form.");
+                return;
             }
             setError(errMsg || "Invalid code. Please try again.");
         } finally {
@@ -565,6 +508,7 @@ export default function AuthModal() {
                                     )}
 
                                     {/* Action Button */}
+                                    <div id="clerk-captcha" className="mb-3 flex justify-center overflow-hidden" />
                                     <button
                                         onClick={handleSubmit}
                                         disabled={loading || !identifier.trim()}

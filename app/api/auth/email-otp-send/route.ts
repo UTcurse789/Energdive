@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-import { generateOtp, setOtp } from "@/lib/otp-store";
+import { issueEmailOtp, OtpRateLimitError } from "@/lib/scoped-email-otp";
 import { emailService } from "@/lib/email/index";
 import { EmailProviderError } from "@/lib/email/index";
 
@@ -31,7 +31,7 @@ export async function POST(req: Request) {
 
         const { email } = await req.json();
 
-        if (!email || !email.includes("@")) {
+        if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.trim().length > 254) {
             return NextResponse.json(
                 { error: "Valid email is required" },
                 { status: 400 }
@@ -49,8 +49,7 @@ export async function POST(req: Request) {
         }
 
         // Generate OTP and store it keyed by email
-        const otp = generateOtp();
-        setOtp(normalizedEmail, otp);
+        const otp = await issueEmailOtp(`onboarding:${userId}`, normalizedEmail);
 
         console.log(`[EMAIL_OTP] Sending verification OTP to: ${normalizedEmail}`);
 
@@ -138,6 +137,7 @@ export async function POST(req: Request) {
 
         return NextResponse.json({ success: true });
     } catch (error: unknown) {
+        if (error instanceof OtpRateLimitError) return NextResponse.json({ error: error.message }, { status: 429 });
         console.error("[EMAIL_OTP] Request failed: unknown_error");
         const message = typeof error === "object" && error && "message" in error && typeof error.message === "string"
             ? error.message

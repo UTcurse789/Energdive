@@ -32,7 +32,7 @@ async function main() {
         "@clerk/nextjs/server": {
             auth: async () => ({ userId: signedIn ? "user_test" : null }),
             clerkClient: async () => ({ users: {
-                getUser: async () => ({ publicMetadata: { phone: "+919000000000" } }),
+                getUser: async () => ({ publicMetadata: { phone: "+919000000000" }, emailAddresses: [{emailAddress:"member@example.test",verification:{status:"verified"}}] }),
                 updateUser: failingIntegration,
                 updateUserMetadata: failingIntegration,
             } }),
@@ -57,9 +57,10 @@ async function main() {
             logConsent: failingIntegration, updateUserConsentFields: failingIntegration, extractIpAddress: () => null,
         },
         "@/lib/data-provenance": { resolveDataSource: () => "website" },
+        "@/lib/listmonk": { syncRegisteredUserToListmonk: failingIntegration },
         "@/lib/posthog-server": { getPostHogClient: () => { throw new Error("Analytics unavailable"); } },
     };
-    const submit = load("app/api/onboarding/submit/route.ts", mocks).POST;
+    const submit = load("app/api/onboarding/submit/route.ts", mocks, {process:{env:{}}}).POST;
     const body = {
         firstName: "Test", lastName: "Member", email: "member@example.test",
         industryId: 1, subIndustryId: 2, communitySelections: [{ communityId: 1, subCommunityId: 2 }],
@@ -73,6 +74,11 @@ async function main() {
     assert.equal(tasks.length, 1);
     await tasks.shift()();
     assert.equal(response.body.success, true, "Post-save failures cannot undo success");
+
+    committed = false;
+    response = await submit(request({ ...body, email: "other@example.test" }));
+    assert.equal(response.status, 400);
+    assert.equal(committed, false);
 
     dbFails = true;
     committed = false;

@@ -657,9 +657,9 @@ export async function POST(req: NextRequest) {
             },
         });
 
-        let brevoSynced = false;
+        let listmonkSynced = false;
         try {
-            await syncVerifiedUserToBrevo({
+            const listmonkStatus = await syncVerifiedUserToBrevo({
                 email: registration.email,
                 name: registration.fullName,
                 phone: registration.phone,
@@ -668,11 +668,11 @@ export async function POST(req: NextRequest) {
                 membershipId: member.membershipId,
                 source: "Backstage",
             });
-            brevoSynced = true;
+            listmonkSynced = ["created", "updated", "exists"].includes(listmonkStatus);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            console.warn(`[BACKSTAGE:${requestId}] Brevo sync failed (non-fatal): ${message}`);
-            await logEvent("BREVO_SYNC_FAILED", registration.email, message, metadata);
+            console.warn(`[BACKSTAGE:${requestId}] Listmonk sync failed (non-fatal): ${message}`);
+            await logEvent("LISTMONK_SYNC_FAILED", registration.email, message, metadata);
         }
 
         let crmSynced = false;
@@ -713,7 +713,7 @@ export async function POST(req: NextRequest) {
                      sync_status = $3,
                      updated_at = NOW()
                  WHERE id = $1`,
-                [member.userId, crmLeadId, brevoSynced ? "complete" : "crm_synced"]
+                [member.userId, crmLeadId, listmonkSynced ? "complete" : "crm_synced"]
             );
 
             await logEvent(
@@ -760,7 +760,8 @@ export async function POST(req: NextRequest) {
             clerkUserId,
             membershipId: member.membershipId,
             alreadyMember: member.alreadyMember,
-            brevoSynced,
+            listmonkSynced,
+            brevoSynced: false,
             crmSynced,
             crmLeadId,
             welcomeEmailSent,

@@ -188,6 +188,7 @@ test("signed-out protected requests use middleware's local login URL without an 
             createRouteMatcher: patterns => req => patterns.some(pattern => new RegExp(`^${pattern}$`).test(new URL(req.url).pathname)),
         },
         "next/server": { NextResponse: { next: () => ({ headers: new Headers() }) } },
+        "@/lib/api/no-cache": { NO_CACHE_HEADERS: { "Cache-Control": "private, no-store" } },
     }, { process: { env: {} } });
     const returnBackUrl = `${origin}/dashboard/settings?tab=profile`;
     // Synthetic public development key: this does not authenticate or make requests.

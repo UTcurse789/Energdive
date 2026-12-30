@@ -18,6 +18,8 @@ export interface SyncResult {
     success: boolean;
     skipped?: boolean;
     reason?: string;
+    listmonkSynced?: boolean;
+    /** compatibility only */
     brevoSynced?: boolean;
     crmSynced?: boolean;
     crmLeadId?: string;
@@ -132,34 +134,26 @@ export async function syncEnrichedLead(
     }
 
     try {
-        log(`Syncing to Brevo: ${syncEmail}`);
-        await syncUserToBrevo({
+        log(`Syncing contact to Listmonk: ${syncEmail}`);
+        const listmonkStatus = await syncUserToBrevo({
             ...fullUser,
             email: syncEmail,
-            utm_source: utmData?.utm_source || null,
-            utm_medium: utmData?.utm_medium || null,
-            utm_campaign: utmData?.utm_campaign || null,
-            utm_term: utmData?.utm_term || null,
-            utm_content: utmData?.utm_content || null,
         });
 
-        await updateUserSyncState(clerkId, {
-            sync_status: "brevo_synced",
-            brevo_synced_at: new Date(),
-            brevo_contact_id: "synced",
-        });
+        if (listmonkStatus === "disabled") throw new Error("Listmonk is not configured");
+        await logEvent("LISTMONK_CONTACT_SYNC", syncEmail, "Contact sync status: " + listmonkStatus);
 
-        await logEvent("BREVO_SYNC_SUCCESS", syncEmail, "Contact synced to Brevo with full enrichment");
+
     } catch (brevoError: unknown) {
         const message = brevoError instanceof Error ? brevoError.message : String(brevoError);
-        console.error("[SYNC_ORCHESTRATOR] Brevo sync failed:", message);
-        await logEvent("BREVO_SYNC_FAILED", syncEmail, `Brevo sync failed: ${message}`);
+        console.error("[SYNC_ORCHESTRATOR] Listmonk sync failed:", message);
+        await logEvent("LISTMONK_SYNC_FAILED", syncEmail, `Listmonk sync failed: ${message}`);
 
         await updateUserSyncState(clerkId, {
             sync_status: "error",
         });
 
-        return { success: false, brevoSynced: false, crmSynced: false, reason: "brevo_failed" };
+        return { success: false, listmonkSynced: false, crmSynced: false, reason: "listmonk_failed" };
     }
 
     const isZohoFormLead = fullUser.source === "zoho_form";
@@ -205,7 +199,7 @@ export async function syncEnrichedLead(
 
             return {
                 success: true,
-                brevoSynced: true,
+                listmonkSynced: true,
                 crmSynced: true,
                 crmLeadId: duplicateLeadId,
             };
@@ -251,7 +245,7 @@ export async function syncEnrichedLead(
 
         return {
             success: true,
-            brevoSynced: true,
+            listmonkSynced: true,
             crmSynced: true,
             crmLeadId: zohoResult.id,
         };
@@ -260,6 +254,6 @@ export async function syncEnrichedLead(
         console.error("[SYNC_ORCHESTRATOR] CRM sync failed:", message);
         await logEvent("CRM_SYNC_FAILED", syncEmail, `CRM sync failed: ${message}`);
 
-        return { success: false, brevoSynced: true, crmSynced: false, reason: "crm_failed" };
+        return { success: false, listmonkSynced: true, crmSynced: false, reason: "crm_failed" };
     }
 }

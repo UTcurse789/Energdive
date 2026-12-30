@@ -58,15 +58,6 @@ export async function POST(req: Request) {
             }
         }
 
-        // Strategy 3: Search by query (free text search across all fields)
-        if (!clerkUser) {
-            const byQuery = await clerk.users.getUserList({ query: e164Phone });
-            if (byQuery.data.length > 0) {
-                clerkUser = byQuery.data[0];
-                console.log(`[Auth Phone] Found user by query: ${clerkUser.id}`);
-            }
-        }
-
         // Strategy 4: Search by placeholder email
         if (!clerkUser) {
             const byEmail = await clerk.users.getUserList({ emailAddress: [placeholderEmail] });

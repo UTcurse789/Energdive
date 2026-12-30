@@ -41,23 +41,7 @@ async function getOrCreateUserId(identity: UserIdentity): Promise<number> {
         );
 
         if (existingByEmail.rows[0]?.id) {
-            if (!existingByEmail.rows[0].clerk_id) {
-                await query(
-                    `UPDATE users
-                     SET clerk_id = $2,
-                         first_name = COALESCE(first_name, $3),
-                         last_name = COALESCE(last_name, $4)
-                     WHERE id = $1`,
-                    [
-                        existingByEmail.rows[0].id,
-                        identity.clerkId,
-                        identity.firstName || null,
-                        identity.lastName || null,
-                    ]
-                );
-            }
-
-            return existingByEmail.rows[0].id;
+            throw new Error("Account profile needs identity reconciliation");
         }
     }
 

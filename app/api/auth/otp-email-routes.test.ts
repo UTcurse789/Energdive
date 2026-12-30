@@ -36,7 +36,7 @@ function loadRoute(relativePath: string, options: { authenticated?: boolean; sen
     const mocks: Record<string, unknown> = {
         "next/server": nextServer,
         "@clerk/nextjs/server": { auth: async () => ({ userId: options.authenticated === false ? null : "user_test" }) },
-        "@/lib/otp-store": { generateOtp: () => "654321", setOtp: () => {} },
+        "@/lib/scoped-email-otp": { issueEmailOtp: async () => "654321", OtpRateLimitError: class extends Error {} },
         "@/lib/email/index": { emailService, EmailProviderError: MockEmailProviderError },
     };
     const source = readFileSync(path.join(process.cwd(), relativePath), "utf8");

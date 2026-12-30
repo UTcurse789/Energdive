@@ -149,7 +149,7 @@ export default async function DashboardLayout({
         const [downloadsList, savedList, abstractsList] = await Promise.all([
             getUserDownloads(userId).catch(() => []),
             listSavedArticles({ clerkId: userId, email }).catch(() => []),
-            fetchAbstractSubmissions(email ? `filters[author_email][$eq]=${encodeURIComponent(email)}` : "").catch(() => [])
+            email ? fetchAbstractSubmissions(`filters[author_email][$eq]=${encodeURIComponent(email)}`).catch(() => []) : Promise.resolve([])
         ]);
 
         badgeCounts = {

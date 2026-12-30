@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     try {
         const body = await req.json();
 
-        if (body.secret !== INTERNAL_SECRET) {
+        if (!INTERNAL_SECRET || body.secret !== INTERNAL_SECRET) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 

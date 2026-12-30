@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { createClerkClient } from "@clerk/nextjs/server";
 import { verifyOtp } from "@/lib/otp-store";
+import { consumeEmailOtp } from "@/lib/scoped-email-otp";
 import { updateVerificationStatus, getVerificationStatus } from "@/lib/queries/users";
 import syncUserToBrevo from "@/lib/brevoSync";
 import { getFullUserProfile } from "@/lib/getFullUserProfile";
@@ -138,7 +139,7 @@ export async function POST(req: Request) {
             }
 
             // Verify OTP (keyed by email)
-            const isValid = verifyOtp(email, otp);
+            const isValid = await consumeEmailOtp(`onboarding:${userId}`, email, otp);
             if (!isValid) {
                 return NextResponse.json(
                     { error: "Invalid or expired OTP" },
@@ -175,11 +176,9 @@ export async function POST(req: Request) {
                         isPhoneUser: false, // No longer a phone-only user
                     },
                 });
-            } catch (clerkErr: any) {
-                console.warn(
-                    `[VERIFY_SECOND] Clerk email replacement failed: ${clerkErr.message}`
-                );
-                // Continue — DB update is the source of truth
+            } catch (clerkErr: unknown) {
+                console.warn("[VERIFY_SECOND] Clerk email binding failed");
+                return NextResponse.json({ error: "Unable to bind this email to your account. Please try again." }, { status: 409 });
             }
 
             // Update DB with the real verified email

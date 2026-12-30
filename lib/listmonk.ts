@@ -152,13 +152,14 @@ export function getListmonkConfig(env: Record<string, string | undefined> = proc
     const baseUrl = env.LISTMONK_BASE_URL?.trim();
     const username = env.LISTMONK_API_USERNAME?.trim();
     const token = env.LISTMONK_API_TOKEN;
-    if (!baseUrl || !username || !token) {
+    if (!baseUrl || !username || !token || /^your[-_ ]|placeholder|changeme/i.test(username) || /^your[-_ ]|placeholder|changeme/i.test(token)) {
         throw new ListmonkConfigurationError("Listmonk is not configured. LISTMONK_BASE_URL, LISTMONK_API_USERNAME, and LISTMONK_API_TOKEN are required.");
     }
     let normalizedBaseUrl: string;
     try {
         const parsed = new URL(baseUrl);
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("unsupported protocol");
+        if (parsed.hostname.toLowerCase() === "your-listmonk-domain.com") throw new Error("placeholder URL");
         normalizedBaseUrl = parsed.toString().replace(/\/$/, "");
     } catch {
         throw new ListmonkConfigurationError("LISTMONK_BASE_URL must be a valid HTTP(S) URL");
@@ -353,7 +354,8 @@ export interface ListmonkTransactionalInput {
     attachments?: ListmonkTxAttachment[];
 }
 
-const PASSTHROUGH_TX_TEMPLATE_NAME = "energdive-marketing-html";
+// v3 omits the campaign-only content invocation, which is undefined for /api/tx.
+const PASSTHROUGH_TX_TEMPLATE_NAME = "energdive-marketing-html-v3";
 const cachedTxTemplateIds = new Map<string, number>();
 
 export class ListmonkClient {
@@ -668,7 +670,7 @@ export class ListmonkClient {
             name: PASSTHROUGH_TX_TEMPLATE_NAME,
             type: "tx",
             subject: "{{ .Tx.Data.subject }}",
-            body: "{{ .Tx.Data.htmlContent | Safe }}{{ template \"content\" . }}",
+            body: "{{ .Tx.Data.htmlContent | Safe }}",
         });
         cachedTxTemplateIds.set(this.config.baseUrl, created.id);
         return created.id;
@@ -753,7 +755,7 @@ export class ListmonkClient {
      * this method never updates an existing record, including after a create
      * race. It is intended for controlled, isolated provisioning flows.
      */
-    async createIfAbsent(input: Omit<ListmonkSubscriber, "id">): Promise<{ subscriber: ListmonkSubscriber; action: "created" | "exists" }> {
+    async createIfAbsent(input: Omit<ListmonkSubscriber, "id">, preconfirmSubscriptions = false): Promise<{ subscriber: ListmonkSubscriber; action: "created" | "exists" }> {
         const normalizedEmail = normalizeListmonkEmail(input.email);
         const normalizedInput = { ...input, email: normalizedEmail, name: requiredSubscriberName(input.name, normalizedEmail) };
         const existing = await this.findByEmail(normalizedEmail);
@@ -762,7 +764,7 @@ export class ListmonkClient {
             throw new ListmonkApiError("Energdive Listmonk creates require sync_owner=energdive");
         }
         try {
-            return { subscriber: await this.create(normalizedInput), action: "created" };
+            return { subscriber: await this.create(normalizedInput, preconfirmSubscriptions), action: "created" };
         } catch (error) {
             // POST is not retried. If another writer created this address, the
             // caller receives an exists result rather than an implicit update.
@@ -802,6 +804,13 @@ export class ListmonkClient {
         options: { removeListIds?: number[]; requiredSyncOwner?: "energdive" }
     ): Promise<{ subscriber: ListmonkSubscriber; action: "updated" | "skipped_blocklisted" | "skipped_unowned" }> {
         if (isListmonkSubscriberSuppressed(existing, this.config)) return { subscriber: existing, action: "skipped_blocklisted" };
+        // Historical list-level unsubscribe is also an opt-out. Never add a
+        // marketing membership through profile/registration sync in this case.
+        const marketingLists = [this.config.newsletterListId, this.config.registeredListId];
+        if (input.lists?.some(id => marketingLists.includes(id)) &&
+            existing.listMemberships?.some(m => marketingLists.includes(m.id) && m.subscriptionStatus?.toLowerCase() === "unsubscribed")) {
+            return { subscriber: existing, action: "skipped_blocklisted" };
+        }
         if (options.requiredSyncOwner && !isEnergdiveOwned(existing)) {
             reportListmonkReconciliationIssue({
                 type: existing.attribs?.sync_owner ? "ownership_conflict" : "ownership_marker_missing",
@@ -883,7 +892,7 @@ export function isRegisteredListmonkEligible(profile: RegisteredListmonkProfile)
 
 function registeredAttributes(profile: RegisteredListmonkProfile): ListmonkSubscriberAttributes {
     return {
-        sync_owner: "energdive", subscriber_kind: "registered", registration_completed: true, verification_status: "verified",
+        sync_owner: "energdive", subscriber_kind: "registered", registration_completed: true, verification_status: "verified", marketing_eligible: true,
         preferred_frequency: normalizeListmonkFrequency(profile.preferred_frequency), preferred_formats: profile.preferred_formats || [],
         industries: profile.industries || [], sub_industries: profile.sub_industries || [],
         communities: profile.communities || [], sub_communities: profile.sub_communities || [],
@@ -972,6 +981,38 @@ export async function syncPartialSubscriberToListmonk(input: PartialListmonkSubs
         reportListmonkReconciliationIssue({ type: "sync_failed", email: input.email, detail: error instanceof Error ? error.name : "unknown_error" });
         throw error;
     }
+}
+
+export type TrackingContactResult = "disabled" | "skipped_invalid_email" | "skipped_blocklisted" | "skipped_unowned" | "exists" | "created";
+
+/** Live registration/lead tracking is create-only, never downgrades an existing subscriber.
+ * Private single-opt-in lists only; no confirmation email, no campaign membership. */
+export async function trackRegistrationContactInListmonk(input: PartialListmonkSubscriber, kind: "partial" | "holding" = "partial"): Promise<TrackingContactResult> {
+    if (!validEmail(input.email) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) return "skipped_invalid_email";
+    const client = enabledClient();
+    if (!client) return "disabled";
+    const config = getListmonkConfig();
+    const existing = await client.findByEmail(input.email);
+    const existingResult = (subscriber: ListmonkSubscriber): TrackingContactResult =>
+        isListmonkSubscriberSuppressed(subscriber, config) ? "skipped_blocklisted" :
+            isEnergdiveOwned(subscriber) ? "exists" : "skipped_unowned";
+    if (existing) return existingResult(existing);
+    const target = kind === "partial" ? config.partialListId : (config.holdingListId ?? 7);
+    if ([config.registeredListId, config.newsletterListId, config.unsubscribersListId].includes(target)) {
+        throw new Error("Unsafe Listmonk tracking list configuration");
+    }
+    const lists = await client.getLists();
+    const list = lists.find(value => value.id === target);
+    if (list?.type !== "private" || list.optin !== "single") throw new Error("Listmonk tracking list must be private and single opt-in");
+    const result = await client.createIfAbsent({
+        email: normalizeListmonkEmail(input.email), name: input.name, status: "enabled", lists: [target],
+        attribs: {
+            sync_owner: "energdive", subscriber_kind: kind === "partial" ? "partial" : "unclassified",
+            registration_completed: false, verification_status: input.verificationStatus || "pending",
+            marketing_eligible: false, source: input.source || "website",
+        },
+    }, true);
+    return result.action === "created" ? "created" : existingResult(result.subscriber);
 }
 
 export type NewsletterProfileRefreshResult = "disabled" | "skipped_invalid_frequency" | "skipped_not_found" | "skipped_registered" | "skipped_blocklisted" | "skipped_unowned" | "updated";

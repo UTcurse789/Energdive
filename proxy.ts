@@ -1,5 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+import { NO_CACHE_HEADERS } from "@/lib/api/no-cache";
 
 const isProtectedRoute = createRouteMatcher(["/energclub/dashboard(.*)", "/dashboard(.*)", "/onboarding(.*)"]);
 
@@ -23,6 +24,13 @@ export default clerkMiddleware(async (auth, req) => {
         null;
 
     const response = NextResponse.next();
+    const { userId } = await auth();
+    if (userId || req.headers.has("authorization") ||
+        req.cookies.getAll().some(({ name }) => /^__session(?:_|$)/.test(name))) {
+        for (const [name, value] of Object.entries(NO_CACHE_HEADERS)) {
+            response.headers.set(name, value);
+        }
+    }
     if (clientIp) {
         response.headers.set("x-client-ip", clientIp);
     }

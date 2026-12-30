@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 type PreferredSourceApi = {
   init: () => void;
@@ -32,22 +32,33 @@ export function PreferredSourceButton({
   lang,
   className,
 }: PreferredSourceButtonProps) {
+  // A third-party script mutates its declarative target as soon as it finds
+  // it. Keep that target out of the SSR/initial hydration tree entirely.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
   useEffect(() => {
-    // The standard script initializes server-rendered controls on first load.
-    // Re-run its documented API after App Router navigation so newly mounted
-    // declarative controls are discovered too. Google skips data-initialized
-    // controls, so this cannot duplicate an existing button.
-    void window.PREFERRED_SOURCE?.ready?.().then((preferredSource) => {
-      preferredSource.init();
-    });
-  }, []);
+    if (!mounted) return;
+    let active = true;
+    const ready = window.PREFERRED_SOURCE?.ready?.();
+    // If the script loads later, its normal discovery pass will initialize
+    // the target. If already loaded, explicitly discover the mounted target.
+    void ready?.then((preferredSource) => {
+      if (active) preferredSource.init();
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [mounted, theme, lang]);
 
   return (
-    <div
-      className={className}
-      google-add-preferred-source-btn=""
-      data-theme={theme}
-      {...(lang ? { "data-lang": lang } : {})}
-    />
+    <div className={className}>
+      {mounted && (
+        <div
+          key={theme + ":" + (lang || "")}
+          google-add-preferred-source-btn=""
+          data-theme={theme}
+          {...(lang ? { "data-lang": lang } : {})}
+        />
+      )}
+    </div>
   );
 }

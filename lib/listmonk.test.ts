@@ -12,6 +12,7 @@ import {
     normalizeListmonkFrequency,
     refreshNewsletterOnlyProfileInListmonk,
     syncPartialSubscriberToListmonk,
+    trackRegistrationContactInListmonk,
     syncNewsletterSubscriberToListmonk,
     syncRegisteredUserToListmonk,
     type ListmonkConfig,
@@ -158,7 +159,7 @@ test("registered sync creates an eligible subscriber with list 4 and mapped attr
     assert.equal(payload.name, "Asha Member");
     assert.deepEqual(payload.lists, [4]);
     assert.deepEqual(payload.attribs, {
-        sync_owner: "energdive", subscriber_kind: "registered", registration_completed: true, verification_status: "verified",
+        sync_owner: "energdive", subscriber_kind: "registered", registration_completed: true, verification_status: "verified", marketing_eligible: true,
         preferred_frequency: "weekly", preferred_formats: ["Insights", "Opinion"], industries: ["Renewables"],
         sub_industries: [], communities: ["Solar"], sub_communities: [], membership_id: "ENCL-1", source: "website",
     });
@@ -281,7 +282,7 @@ test("completed registration supersedes the Energdive newsletter-only list witho
     assert.deepEqual(payload.lists, [71, 4]);
     assert.equal(payload.name, "Member Name");
     assert.deepEqual(payload.attribs, {
-        sync_owner: "energdive", external_flag: true, subscriber_kind: "registered", registration_completed: true, verification_status: "verified",
+        sync_owner: "energdive", external_flag: true, subscriber_kind: "registered", registration_completed: true, verification_status: "verified", marketing_eligible: true,
         preferred_frequency: "daily", preferred_formats: ["News Briefing"], industries: [], sub_industries: [],
         communities: [], sub_communities: [], membership_id: "", source: "website",
     });
@@ -678,10 +679,13 @@ test("transactional /api/tx supports auto-discovered templates and multipart att
         const req = new Request(input, init);
         requests.push(req);
         if (req.url.endsWith("/api/templates") && req.method === "GET") {
-            return json({ data: [] });
+            return json({ data: [{ id: 5, name: "energdive-marketing-html", type: "tx" }, { id: 7, name: "energdive-marketing-html-v2", type: "tx" }] });
         }
         if (req.url.endsWith("/api/templates") && req.method === "POST") {
-            return json({ data: { id: 77, name: "energdive-marketing-html", type: "tx" } });
+            const body = await req.clone().json();
+            assert.equal(body.name, "energdive-marketing-html-v3");
+            assert.equal(body.body, "{{ .Tx.Data.htmlContent | Safe }}");
+            return json({ data: { id: 77, name: "energdive-marketing-html-v3", type: "tx" } });
         }
         if (req.url.endsWith("/api/tx") && req.method === "POST") {
             return json({ data: { message_id: "tx-77" } });
@@ -711,4 +715,47 @@ test("transactional /api/tx supports auto-discovered templates and multipart att
     assert.equal(second.messageId, "tx-77");
     assert.equal(requests.length, 4, "template ID is cached after initial resolution");
     assert.match(requests[3].headers.get("content-type") || "", /multipart\/form-data/);
+});
+
+test("live partial tracking creates only in private list 6 and never sends opt-in confirmation", async () => {
+    configureEnvironment();
+    const requests: Request[] = [];
+    globalThis.fetch = async (input, init) => {
+        const req = new Request(input, init); requests.push(req);
+        if (new URL(req.url).pathname === "/api/lists") return json({data: [{id:6,name:"Partial",type:"private",optin:"single"}]});
+        if (req.method === "POST") return json({data:{id:10,email:"new@example.test",status:"enabled",lists:[listMembership(6)]}});
+        return json({data:{results:[]}});
+    };
+    assert.equal(await trackRegistrationContactInListmonk({email:"new@example.test",name:"New Contact"}), "created");
+    const request=requests.find(r => r.method==="POST")!;
+    const body=await request.json() as Record<string, unknown>;
+    assert.deepEqual(body.lists,[6]);
+    assert.equal(body.preconfirm_subscriptions,true);
+    assert.equal((body.attribs as Record<string,unknown>).marketing_eligible,false);
+    assert.ok(requests.every(r=>!r.url.includes("/campaigns")&&!r.url.includes("/api/tx")));
+});
+test("partial tracking never changes registered, newsletter, suppressed or unowned contacts", async () => {
+    configureEnvironment();
+    for(const fixture of [
+        {status:"enabled",list:4,owner:"energdive",expected:"exists"},
+        {status:"enabled",list:3,owner:"energdive",expected:"exists"},
+        {status:"blocklisted",list:5,owner:"energdive",expected:"skipped_blocklisted"},
+        {status:"enabled",list:91,owner:"other",expected:"skipped_unowned"},
+    ]) {
+        const requests: Request[]=[];
+        globalThis.fetch=async(input,init)=>{requests.push(new Request(input,init));return json({data:{results:[{id:4,email:"existing@example.test",status:fixture.status,lists:[listMembership(fixture.list)],attribs:{sync_owner:fixture.owner}}]}});};
+        assert.equal(await trackRegistrationContactInListmonk({email:"existing@example.test"}),fixture.expected);
+        assert.equal(requests.length,1);
+        assert.equal(requests[0].method,"GET");
+    }
+});
+test("explicit list-level unsubscribe prevents promotion into a registered audience", async () => {
+    configureEnvironment(); const requests: Request[]=[];
+    globalThis.fetch=async(input,init)=>{requests.push(new Request(input,init));return json({data:{results:[{id:7,email:"unsub@example.test",status:"enabled",lists:[{id:3,subscription_status:"unsubscribed"}],attribs:{sync_owner:"energdive"}}]}});};
+    assert.equal(await syncRegisteredUserToListmonk({email:"unsub@example.test",onboarding_completed:true,verification_status:"verified",preferred_frequency:"daily",preferred_formats:["News Briefing"]}),"skipped_blocklisted");
+    assert.ok(requests.every(r=>r.method==="GET"));
+});
+
+test("placeholder Listmonk host is rejected before any credentials are sent",()=>{
+    assert.throws(()=>getListmonkConfig({LISTMONK_BASE_URL:"https://your-listmonk-domain.com",LISTMONK_API_USERNAME:"u",LISTMONK_API_TOKEN:"t"}),ListmonkConfigurationError);
 });

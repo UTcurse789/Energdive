@@ -96,21 +96,8 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // Public HTML pages only (not /api): allow CDN to cache up to 60s
-        source: "/((?!api/).*)",
-        missing: [
-          { type: "header", key: "x-no-cache-override" },
-        ],
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "public, s-maxage=60, stale-while-revalidate=60",
-          },
-        ],
-      },
-      {
         // These pages render authenticated identity/profile data. This rule is
-        // intentionally after the public HTML rule so it wins at the CDN too.
+        // applies regardless of any edge cache configuration.
         source: "/dashboard/:path*",
         headers: [
           { key: "Cache-Control", value: "no-store, no-cache, must-revalidate, private" },
@@ -138,6 +125,18 @@ const nextConfig: NextConfig = {
           { key: "Cloudflare-CDN-Cache-Control", value: "no-store" },
           { key: "Surrogate-Control", value: "no-store" },
           { key: "Pragma", value: "no-cache" },
+        ],
+      },
+      {
+        source: "/:privatePage(auth|verify-access|membership-access)/:path*",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store, no-cache, max-age=0, must-revalidate" },
+          { key: "CDN-Cache-Control", value: "no-store" },
+          { key: "Cloudflare-CDN-Cache-Control", value: "no-store" },
+          { key: "Surrogate-Control", value: "no-store" },
+        ],
+      },
+      {
         // Resource Hub ordering is calculated from live CMS records. Do not let
         // an intermediary cache keep serving an older rendered issue sequence.
         source: "/resource-hub",

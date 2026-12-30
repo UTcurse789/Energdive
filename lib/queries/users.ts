@@ -341,23 +341,12 @@ export async function deleteUserAccount(clerkId: string, email?: string | null):
     try {
         await client.query("BEGIN");
 
-        // 1. Get the user's internal ID — try clerk_id first, fall back to email.
-        //    After re-registration the clerk_id changes but the old DB row (matched
-        //    by email in getUserProfile) still lingers and blocks onboarding.
-        let userResult = await client.query(
+        // An email match never authorizes deleting another Clerk identity.
+        void email;
+        const userResult = await client.query(
             `SELECT id FROM users WHERE clerk_id = $1`,
             [clerkId]
         );
-
-        if (userResult.rows.length === 0 && email) {
-            userResult = await client.query(
-                `SELECT id FROM users WHERE LOWER(email) = LOWER($1)`,
-                [email]
-            );
-            if (userResult.rows.length > 0) {
-                console.log(`[DELETE_USER] clerk_id lookup missed, found user by email: ${email}`);
-            }
-        }
 
         if (userResult.rows.length === 0) {
             await client.query("ROLLBACK");
@@ -764,44 +753,6 @@ export async function issueMagicToken(
  */
 export async function getUserByMagicToken(token: string): Promise<MagicTokenUser | null> {
     try {
-        console.log(`[getUserByMagicToken] Looking up token: ${token.slice(0, 12)}...`);
-
-        // First check: does the token exist at all (ignoring expiry)?
-        const debugResult = await query(
-            `SELECT id, email, magic_token_expires_at,
-                    (magic_token_expires_at > NOW()) as is_valid,
-                    NOW() as db_now
-             FROM users
-             WHERE magic_token = $1
-             LIMIT 1`,
-            [token]
-        );
-
-        if (debugResult.rows.length === 0) {
-            console.warn(`[getUserByMagicToken] Token NOT found in DB at all`);
-
-            // Check if any magic tokens exist
-            const anyTokens = await query(
-                `SELECT id, email, LEFT(magic_token, 12) as token_prefix, magic_token_expires_at
-                 FROM users
-                 WHERE magic_token IS NOT NULL
-                 ORDER BY id DESC
-                 LIMIT 5`
-            );
-            console.log(`[getUserByMagicToken] Users with tokens:`, JSON.stringify(anyTokens.rows));
-
-            return null;
-        }
-
-        const debugRow = debugResult.rows[0];
-        console.log(`[getUserByMagicToken] Token found for user ${debugRow.id} (${debugRow.email}), expires: ${debugRow.magic_token_expires_at}, is_valid: ${debugRow.is_valid}, db_now: ${debugRow.db_now}`);
-
-        if (!debugRow.is_valid) {
-            console.warn(`[getUserByMagicToken] Token is EXPIRED`);
-            return null;
-        }
-
-        // Actual lookup
         const result = await query<MagicTokenUser>(
             `SELECT id, clerk_id, email, first_name, last_name
              FROM users

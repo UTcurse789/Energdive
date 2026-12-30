@@ -27,7 +27,9 @@ export async function GET(req: NextRequest) {
         return new NextResponse(pngBuffer, {
             headers: {
                 "Content-Type": "image/png",
-                "Cache-Control": "public, max-age=3600",
+                "Cache-Control": "private, no-store",
+                "CDN-Cache-Control": "no-store",
+                "Cloudflare-CDN-Cache-Control": "no-store",
             },
         });
     } catch (error: unknown) {

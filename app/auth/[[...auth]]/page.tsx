@@ -319,40 +319,8 @@ export default function UnifiedAuthPage() {
                     setStep("complete");
                     setTimeout(() => navigatePostAuth(getPostLoginFallbackPath(postAuthRedirect), true), 300);
                 } else if (result.status === "missing_requirements") {
-                    // Email verified but CAPTCHA/other requirement blocked completion
-                    // Fallback: use backend to create user + sign-in token (bypasses CAPTCHA)
-                    console.log("[Auth] Falling back to backend user creation...");
-                    const emailValue = identifier.trim();
-                    const res = await fetch("/api/auth/email-verify", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ email: emailValue }),
-                    });
-                    const data = await res.json();
-
-                    if (data.success && data.token) {
-                        const ticketResult = await signIn!.create({
-                            strategy: "ticket",
-                            ticket: data.token,
-                        });
-                        if (ticketResult.createdSessionId) {
-                            if (posthog) {
-                                posthog.capture("registration_completed", {
-                                    timestamp: new Date().toISOString(),
-                                    path: window.location.pathname,
-                                });
-                            }
-                            const target = resolveFinalAuthRedirect();
-                            console.log("[AUTH-REDIRECT] signup-ticket complete, navigating to:", target);
-                            await setActive!({ session: ticketResult.createdSessionId });
-                            navigatePostAuth(target, true);
-                            return;
-                        }
-                        setStep("complete");
-                        setTimeout(() => navigatePostAuth(getPostLoginFallbackPath(postAuthRedirect), true), 300);
-                    } else {
-                        setError(data.error || "Could not complete sign-up. Please try again.");
-                    }
+                    setStep("identifier");
+                    setError("Additional account verification is required. Please complete the sign-up form or continue with Google.");
                 } else {
                     setError(`Verification status: ${result.status}. Please try again.`);
                 }
@@ -388,45 +356,11 @@ export default function UnifiedAuthPage() {
             console.error("[Auth] Verification error:", err);
             const errMsg = getClerkError(err).message || "";
 
-            // If verification was already done (retry scenario), fall back to backend
             if (isNewUser && errMsg.toLowerCase().includes("already been verified")) {
-                console.log("[Auth] Already verified — falling back to backend...");
-                try {
-                    const emailValue = identifier.trim();
-                    const res = await fetch("/api/auth/email-verify", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ email: emailValue }),
-                    });
-                    const data = await res.json();
-
-                    if (data.success && data.token) {
-                        const ticketResult = await signIn!.create({
-                            strategy: "ticket",
-                            ticket: data.token,
-                        });
-                        if (ticketResult.createdSessionId) {
-                            if (posthog) {
-                                posthog.capture("registration_completed", {
-                                    timestamp: new Date().toISOString(),
-                                    path: window.location.pathname,
-                                });
-                            }
-                            const target = resolveFinalAuthRedirect();
-                            console.log("[AUTH-REDIRECT] signin-ticket complete, navigating to:", target);
-                            await setActive!({ session: ticketResult.createdSessionId });
-                            navigatePostAuth(target);
-                            return;
-                        }
-                        setStep("complete");
-                        setTimeout(() => navigatePostAuth(getPostLoginFallbackPath(postAuthRedirect)), 300);
-                        return;
-                    }
-                } catch (backendErr) {
-                    console.error("[Auth] Backend fallback error:", backendErr);
-                }
+                setStep("identifier");
+                setError("Please continue with the verified email using the sign-in form.");
+                return;
             }
-
             setError(errMsg || "Invalid code. Please try again.");
         } finally {
             setLoading(false);

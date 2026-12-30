@@ -1,62 +1,14 @@
-import axios from "axios";
-
-const BREVO_SUBSCRIBERS_LIST_ID = 7;
-const BREVO_PARTIAL_ZOHO_LIST_ID = 21;
-
-export default async function syncUserToBrevo(user: any) {
-    try {
-        // Safety: never push dummy/placeholder emails to Brevo
-        if (!user.email || user.email.endsWith("@phone.energdive.com")) {
-            console.warn("⚠️ Brevo sync skipped — dummy or missing email:", user.email);
-            return;
-        }
-
-        await axios.post(
-            "https://api.brevo.com/v3/contacts",
-            {
-                email: user.email,
-                attributes: {
-                    FIRSTNAME: user.first_name || "",
-                    LASTNAME: user.last_name || "",
-                    SALUTATION: user.salutation || "",
-                    PHONE: user.phone && user.phone !== "undefined" && user.phone !== "null" ? user.phone : "",
-                    ORGANISATION: user.organization || "",
-                    JOB_TITLE: user.job_title || "",
-                    COMMUNITY: (user.communities || []).filter((c: string) => c && c !== "undefined" && c !== "null").join(","),
-                    SUB_COMMUNITY: (user.sub_communities || []).filter((c: string) => c && c !== "undefined" && c !== "null").join(","),
-                    INDUSTRY: (user.industries || []).filter((c: string) => c && c !== "undefined" && c !== "null").join(","),
-                    SUB_INDUSTRY: (user.sub_industries || []).filter((c: string) => c && c !== "undefined" && c !== "null").join(","),
-                    FREQUENCY: ((user.preferred_frequency || "daily").charAt(0).toUpperCase() + (user.preferred_frequency || "daily").slice(1)),
-                    PREFERENCE: (user.preferred_formats || []).join(", "),
-                    MEMBERSHIP_ID: user.membership_id || "",
-                    VERIFICATION_STATUS: user.verification_status || "",
-                    SOURCE: "Portal",
-                    ...(user.utm_source ? { UTM_SOURCE: user.utm_source } : {}),
-                    ...(user.utm_medium ? { UTM_MEDIUM: user.utm_medium } : {}),
-                    ...(user.utm_campaign ? { UTM_CAMPAIGN: user.utm_campaign } : {}),
-                    ...(user.utm_term ? { UTM_TERM: user.utm_term } : {}),
-                    ...(user.utm_content ? { UTM_CONTENT: user.utm_content } : {}),
-                },
-                listIds: [BREVO_SUBSCRIBERS_LIST_ID],
-                unlinkListIds: [BREVO_PARTIAL_ZOHO_LIST_ID],
-                updateEnabled: true
-            },
-            {
-                headers: {
-                    "api-key": process.env.BREVO_API_KEY!,
-                    "Content-Type": "application/json"
-                }
-            }
-        );
-
-        console.log("✅ Brevo synced:", user.email);
-    } catch (err: any) {
-        console.error("❌ Brevo sync failed:", err.response?.data || err.message);
-        throw err;
-    }
-}
-
-// ── Verified User Sync (with membership_id) ───────────────────────────────────
+/**
+ * Compatibility names for existing Zoho webhooks and older application callers.
+ * All contact creation/synchronization now routes to Listmonk; no Brevo API calls.
+ * The database, not webhook payloads, determines registered marketing eligibility.
+ */
+import { query } from "@/lib/db";
+import { getFullUserProfile } from "@/lib/getFullUserProfile";
+import {
+    isRegisteredListmonkEligible, syncRegisteredUserToListmonk,
+    trackRegistrationContactInListmonk, type RegisteredListmonkProfile,
+} from "@/lib/listmonk";
 
 export interface VerifiedUserBrevoPayload {
     email: string;
@@ -91,174 +43,93 @@ export interface PartialBrevoPayload {
     source?: string;
 }
 
-/**
- * Add an incomplete registration to Brevo's Partial Zoho list. Completing
- * onboarding moves the same contact to Subscribers.
- */
-export async function syncPartialContactToBrevo(user: PartialBrevoPayload): Promise<void> {
-    const email = user.email.trim().toLowerCase();
-    if (!email || email.endsWith("@phone.energdive.com")) {
-        console.warn("Brevo partial-Zoho sync skipped — invalid email:", user.email);
-        return;
-    }
 
-    const client = (await import("axios")).default;
-    try {
-        const existing = await client.get(
-            `https://api.brevo.com/v3/contacts/${encodeURIComponent(email)}`,
-            { headers: { "api-key": process.env.BREVO_API_KEY! } }
-        );
-        const listIds = Array.isArray(existing.data?.listIds) ? existing.data.listIds : [];
-        if (listIds.includes(BREVO_SUBSCRIBERS_LIST_ID)) {
-            console.log("Brevo partial-Zoho sync skipped — contact is already a Subscriber:", email);
-            return;
-        }
-    } catch (error: any) {
-        if (error.response?.status !== 404) {
-            throw error;
-        }
-    }
+type LocalProfile = RegisteredListmonkProfile & {
+    clerk_id?: string | null; phone?: string | null; organization?: string | null; job_title?: string | null;
+    salutation?: string | null;
+};
+function normalize(email: string): string {
+    return typeof email === "string" ? email.trim().toLowerCase() : "";
+}
 
-    const nameParts = (user.name || "").trim().split(/\s+/);
-    const attributes: Record<string, string> = {
-        FIRSTNAME: nameParts[0] || "",
-        LASTNAME: nameParts.slice(1).join(" "),
-        PHONE: user.phone || "",
-        ORGANISATION: user.company || "",
-        JOB_TITLE: user.jobTitle || "",
-        COMMUNITY: (user.communities || []).filter(Boolean).join(","),
-        SUB_COMMUNITY: (user.subCommunities || []).filter(Boolean).join(","),
-        INDUSTRY: user.industry || "",
-        SOURCE: user.source || "Portal registration",
-        VERIFICATION_STATUS: "Pending profile completion",
-    };
-
-    await client.post(
-        "https://api.brevo.com/v3/contacts",
-        {
-            email,
-            attributes,
-            listIds: [BREVO_PARTIAL_ZOHO_LIST_ID],
-            updateEnabled: true,
-        },
-        {
-            headers: {
-                "api-key": process.env.BREVO_API_KEY!,
-                "Content-Type": "application/json",
-            },
-        }
+async function localProfile(email: string): Promise<LocalProfile | null> {
+    const result = await query<LocalProfile>(
+        "SELECT clerk_id, email, first_name, last_name, phone, organization, job_title, salutation, onboarding_completed, verification_status, content_digest_opted_out, preferred_frequency, preferred_formats, membership_id, source FROM users WHERE LOWER(email) = $1 LIMIT 2",
+        [email]
     );
-
-    console.log("Brevo partial Zoho lead synced:", email);
+    if (result.rows.length > 1) throw new Error("Contact identity requires reconciliation");
+    const row = result.rows[0];
+    if (!row) return null;
+    if (!row.clerk_id) return row;
+    const profile = await getFullUserProfile(row.clerk_id);
+    // Do not sync a different address if a profile changes between these queries.
+    if (!profile || normalize(profile.email) !== email) throw new Error("Contact identity changed during reconciliation");
+    return profile;
 }
 
-// Retained for the existing Zoho webhook route and its source attribution.
-export async function syncPartialZohoLeadToBrevo(user: PartialBrevoPayload): Promise<void> {
-    await syncPartialContactToBrevo({ ...user, source: "Zoho Form" });
-}
-
-/**
- * Sync a newly verified user to Brevo contacts list.
- * Stores the MEMBERSHIP_ID as a Brevo contact attribute so it's
- * available in email campaigns and automations.
- */
-export async function syncVerifiedUserToBrevo(user: VerifiedUserBrevoPayload): Promise<void> {
-    if (!user.email || user.email.endsWith("@phone.energdive.com")) {
-        console.warn("⚠️ Brevo sync skipped — invalid email:", user.email);
-        return;
-    }
-
-    const nameParts = (user.name || "").trim().split(/\s+/);
-    const firstName = nameParts[0] || "";
-    const lastName = nameParts.slice(1).join(" ") || "";
-
-    const axios = (await import("axios")).default;
-
-    const attributes: Record<string, string> = {
-        FIRSTNAME: firstName,
-        LASTNAME: lastName,
-        SALUTATION: user.salutation || "",
-        PHONE: user.phone && user.phone !== "undefined" && user.phone !== "null" ? user.phone : "",
-        ORGANISATION: user.company || "",
-        MEMBERSHIP_ID: user.membershipId || "",
-        SOURCE: user.source || "website",
-        VERIFICATION_STATUS: "Verified",
-        FREQUENCY: user.preferredFrequency
-            ? `${user.preferredFrequency.charAt(0).toUpperCase()}${user.preferredFrequency.slice(1).toLowerCase()}`
-            : "Daily",
-    };
-
-    // Include optional fields if provided (from Zoho lead data)
-    if (user.jobTitle && user.jobTitle !== "undefined") attributes.JOB_TITLE = user.jobTitle;
-    if (user.communities?.length) {
-        const valid = user.communities.filter(c => c && c !== "undefined" && c !== "null");
-        if (valid.length) attributes.COMMUNITY = valid.join(",");
-    }
-    if (user.subCommunities?.length) {
-        const valid = user.subCommunities.filter(c => c && c !== "undefined" && c !== "null");
-        if (valid.length) attributes.SUB_COMMUNITY = valid.join(",");
-    }
-    if (user.industries?.length) {
-        const valid = user.industries.filter(c => c && c !== "undefined" && c !== "null");
-        if (valid.length) attributes.INDUSTRY = valid.join(",");
-    }
-    if (user.subIndustries?.length) {
-        const valid = user.subIndustries.filter(c => c && c !== "undefined" && c !== "null");
-        if (valid.length) attributes.SUB_INDUSTRY = valid.join(",");
-    }
-
-    if (user.utm_source) attributes.UTM_SOURCE = user.utm_source;
-    if (user.utm_medium) attributes.UTM_MEDIUM = user.utm_medium;
-    if (user.utm_campaign) attributes.UTM_CAMPAIGN = user.utm_campaign;
-    if (user.utm_term) attributes.UTM_TERM = user.utm_term;
-    if (user.utm_content) attributes.UTM_CONTENT = user.utm_content;
-
-    await axios.post(
-        "https://api.brevo.com/v3/contacts",
-        {
-            email: user.email,
-            attributes,
-            listIds: [BREVO_SUBSCRIBERS_LIST_ID],
-            unlinkListIds: [BREVO_PARTIAL_ZOHO_LIST_ID],
-            updateEnabled: true,
-        },
-        {
-            headers: {
-                "api-key": process.env.BREVO_API_KEY!,
-                "Content-Type": "application/json",
-            },
-        }
+async function suppressed(email: string): Promise<boolean> {
+    const result = await query<{ suppressed: boolean }>(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE LOWER(email) = $1 AND content_digest_opted_out = true UNION ALL SELECT 1 FROM subscribe_letterbox WHERE LOWER(email) = $1 AND content_digest_opted_out = true) AS suppressed",
+        [email]
     );
-
-    console.log("✅ Brevo verified user synced:", user.email, "membership:", user.membershipId);
+    return result.rows[0]?.suppressed === true;
 }
 
-/**
- * Fetch a contact's details from Brevo.
- * This is used to pull enriched data (e.g., COMMUNITY, SUB_COMMUNITY)
- * before posting to Zoho CRM.
- */
-export async function getBrevoContact(email: string): Promise<Record<string, any> | null> {
-    if (!email || email.endsWith("@phone.energdive.com")) {
-        return null;
-    }
+export async function syncPartialContactToBrevo(user: PartialBrevoPayload) {
+    const email = normalize(user.email);
+    if (!email || email.endsWith("@phone.energdive.com")) return "skipped_invalid_email";
+    if (await suppressed(email)) return "skipped_blocklisted";
+    // Unauthenticated partial submissions must never modify an existing
+    // account or promote an address into a marketing audience.
+    return trackRegistrationContactInListmonk({ email, name: user.name, source: user.source }, "partial");
+}
 
-    try {
-        const axios = (await import("axios")).default;
-        const response = await axios.get(
-            `https://api.brevo.com/v3/contacts/${encodeURIComponent(email)}`,
-            {
-                headers: {
-                    "api-key": process.env.BREVO_API_KEY!,
-                },
-            }
-        );
-        return response.data?.attributes || null;
-    } catch (err: any) {
-        if (err.response?.status === 404) {
-            return null; // Contact doesn't exist
-        }
-        console.error("❌ Failed to fetch Brevo contact:", err.response?.data || err.message);
-        return null;
+export async function syncPartialZohoLeadToBrevo(user: PartialBrevoPayload) {
+    return syncPartialContactToBrevo({ ...user, source: "Zoho Form" });
+}
+
+export async function syncVerifiedUserToBrevo(user: VerifiedUserBrevoPayload) {
+    const email = normalize(user.email);
+    if (!email || email.endsWith("@phone.energdive.com")) return "skipped_invalid_email";
+    if (await suppressed(email)) return "skipped_blocklisted";
+    const profile = await localProfile(email);
+    if (profile && isRegisteredListmonkEligible(profile)) {
+        return syncRegisteredUserToListmonk(profile);
     }
+    // Verified does not mean marketing consent. Incomplete registrations go
+    // to tracking; completed users without preferences are held privately.
+    return trackRegistrationContactInListmonk({
+        email, name: profile ? [profile.first_name, profile.last_name].filter(Boolean).join(" ") || undefined : user.name,
+        source: profile?.source || user.source || "website",
+        verificationStatus: profile?.verification_status || "pending",
+    }, profile?.onboarding_completed === true ? "holding" : "partial");
+}
+
+export default async function syncUserToBrevo(user: {email?: string | null; first_name?: string | null; last_name?: string | null; source?: string | null; [key: string]: unknown}) {
+    return syncVerifiedUserToBrevo({ email: user.email || "", name: [user.first_name, user.last_name].filter(Boolean).join(" "), source: user.source || undefined });
+}
+
+/** Legacy CRM enrichment shape, sourced from the authoritative local profile. */
+export async function getBrevoContact(email: string): Promise<Record<string, string | undefined> | null> {
+    const normalized = normalize(email);
+    if (!normalized || normalized.endsWith("@phone.energdive.com")) return null;
+    const profile = await localProfile(normalized);
+    if (!profile) return null;
+    const join = (values?: string[] | null) => values?.filter(Boolean).join(",");
+    return {
+        FIRSTNAME: profile.first_name || undefined, LASTNAME: profile.last_name || undefined,
+        PHONE: profile.phone || undefined, ORGANISATION: profile.organization || undefined,
+        JOB_TITLE: profile.job_title || undefined, SALUTATION: profile.salutation || undefined,
+        COMMUNITY: join(profile.communities), SUB_COMMUNITY: join(profile.sub_communities),
+        INDUSTRY: join(profile.industries), SUB_INDUSTRY: join(profile.sub_industries),
+        FREQUENCY: profile.preferred_frequency || undefined, MEMBERSHIP_ID: profile.membership_id || undefined,
+    };
+}
+
+/** Marketplace enquiries are not marketing signups. Keep them in holding
+ * without changing a pre-existing subscriber. */
+export async function trackMarketplaceContact(email: string, name: string) {
+    email = normalize(email);
+    if (!email || await suppressed(email)) return "skipped_blocklisted";
+    return trackRegistrationContactInListmonk({ email, name, source: "Marketplace enquiry" }, "holding");
 }

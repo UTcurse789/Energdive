@@ -58,17 +58,19 @@ export async function POST(req: Request) {
             );
         }
 
-        // ── Resolve phone: prefer Clerk metadata (from verify-second) over body ──
+        // Server is authoritative: never bind a submitted address to another Clerk account.
+        const clerkUser = await (await clerkClient()).users.getUser(userId);
+        const verifiedEmail = clerkUser.emailAddresses.find(address =>
+            address.emailAddress.trim().toLowerCase() === String(body.email).trim().toLowerCase() &&
+            address.verification?.status === "verified"
+        );
+        if (!verifiedEmail || verifiedEmail.emailAddress.endsWith("@phone.energdive.com")) {
+            return NextResponse.json({ error: "Please verify your email before completing onboarding" }, { status: 400 });
+        }
+        body.email = verifiedEmail.emailAddress.trim().toLowerCase();
         let resolvedPhone = body.phone?.trim() || null;
-        try {
-            const clerkUser = await (await clerkClient()).users.getUser(userId);
-            const publicMetadata = clerkUser.publicMetadata as Record<string, unknown>;
-            const metaPhone = typeof publicMetadata.phone === "string" ? publicMetadata.phone : undefined;
-            if (metaPhone && !resolvedPhone) {
-                resolvedPhone = metaPhone;
-                console.log(`[ONBOARDING] Recovered phone from Clerk metadata: ${resolvedPhone}`);
-            }
-        } catch { /* non-fatal */ }
+        const metaPhone = clerkUser.publicMetadata.phone;
+        if (typeof metaPhone === "string" && !resolvedPhone) resolvedPhone = metaPhone;
 
         // ── Save to DB (atomic transaction) ─────────────────────────
         // saveOnboardingProfile also sets verification_status='verified' and

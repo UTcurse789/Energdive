@@ -1,6 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
 import { DashboardHeader } from "./dashboard-header";
 
 // ── Types ────────────────────────────────────────────────────────
@@ -13,6 +15,7 @@ export interface CommunitySelection {
 
 export interface DashboardProfile {
     id: number;
+    clerk_id: string;
     first_name: string | null;
     last_name: string | null;
     email: string;
@@ -73,23 +76,36 @@ export default function DashboardShell({
     initialBadgeCounts?: DashboardContextType["badgeCounts"];
     children: React.ReactNode;
 }) {
+    const { isLoaded, userId } = useAuth();
+    const router = useRouter();
     const [profile, setProfile] = useState<DashboardProfile>(initialProfile);
     const [editOpen, setEditOpen] = useState(false);
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [feedKey, setFeedKey] = useState(0);
 
     const refreshProfile = useCallback(async () => {
+        if (!isLoaded || !userId || userId !== initialProfile.clerk_id) return;
         try {
             const res = await fetch("/api/user/profile", { cache: "no-store" });
             if (!res.ok) return;
             const data = await res.json();
-            if (data.exists) setProfile(data.user);
+            if (!data.exists || data.user?.clerk_id !== userId) return;
+            setProfile(data.user);
             // Bump feedKey so feed components auto-refresh
             setFeedKey((k) => k + 1);
         } catch (err) {
             console.error("Profile refresh error:", err);
         }
-    }, []);
+    }, [isLoaded, userId, initialProfile.clerk_id]);
+
+    useEffect(() => {
+        if (isLoaded && userId && userId !== initialProfile.clerk_id) router.refresh();
+    }, [isLoaded, userId, initialProfile.clerk_id, router]);
+
+    // Hide stale server/client data while the authenticated account changes.
+    if (!isLoaded || !userId || userId !== initialProfile.clerk_id || userId !== profile.clerk_id) {
+        return <div role="status" className="p-8 text-center">Checking your session...</div>;
+    }
 
     return (
         <DashboardContext.Provider

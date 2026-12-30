@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "Missing email" }, { status: 400 });
         }
 
-        await syncPartialZohoLeadToBrevo({
+        const status = await syncPartialZohoLeadToBrevo({
             email,
             name: String(body.name || "").trim() || undefined,
             phone: String(body.phone || body.Mobile || body.Phone || "").trim() || undefined,
@@ -49,9 +49,10 @@ export async function POST(req: NextRequest) {
         });
 
         return NextResponse.json({
-            success: true,
+            success: status !== "disabled",
+            provider: "listmonk",
+            status,
             email,
-            brevoListId: 21,
             zohoCustomViewId: PARTIAL_ZOHO_VIEW_ID,
         });
     } catch (error: unknown) {
