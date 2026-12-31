@@ -58,12 +58,12 @@ const EVENT_PORTFOLIO = [
   },
   {
     number: "02",
-    title: "Bharat Electricity | Solar Expo",
-    logoUrl: "/events/bharat-electricity-solar-expo-new.png",
+    title: "Bharat Electricity | Solar & Storage Expo",
+    logoUrl: "/events/bharat-electricity-solar-storage-expo-logo.png",
     format: "Two-Day Exhibition & Conference",
     statement: "Showcasing Innovation. Connecting Markets. Driving Solar Growth.",
     paragraphs: [
-      "The Bharat Electricity | Solar Expo is a large-format industry exhibition and conference designed to bring together the people, technologies and businesses powering India's solar and energy storage future.",
+      "The Bharat Electricity | Solar & Storage Expo is a large-format industry exhibition and conference designed to bring together the people, technologies and businesses powering India's solar and energy storage future.",
       "Built around the growing opportunities in India's renewable energy markets, the Expo provides a platform where policy intent meets project pipelines, manufacturers connect with qualified buyers, and national capabilities engage with regional demand.",
       "With an integrated exhibition and conference format, the event facilitates technology showcases, industry discussions, business networking and market development.",
     ],
@@ -97,7 +97,7 @@ function PortfolioSeries({ item, series, occurrence }: { item: (typeof EVENT_POR
     <article className="grid gap-9 border-t border-zinc-200 py-10 lg:grid-cols-[.72fr_1.28fr] lg:gap-16 lg:py-14">
       <div>
         <div className="relative mb-7 h-44 overflow-hidden rounded-xl bg-[#031124] sm:h-48">
-          <Image src={item.logoUrl} alt={`${item.title} logo`} fill sizes="(min-width: 1024px) 30vw, 100vw" className={cn("object-contain", item.number === "02" ? "scale-[1.5]" : "scale-[1.3]")} />
+          <Image src={item.logoUrl} alt={`${item.title} logo`} fill sizes="(min-width: 1024px) 30vw, 100vw" className={cn("object-contain", item.number === "02" ? "p-5" : "scale-[1.3]")} />
         </div>
         <p className="text-[11px] font-black uppercase tracking-[.18em]" style={{ color: item.accent }}>{item.format}</p>
         <h3 className="mt-3 text-3xl font-black uppercase leading-[.94] tracking-[-.055em] text-zinc-950 sm:text-4xl">{item.title}</h3>
@@ -121,11 +121,12 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
   const events = series.calendar.filter((event) => event.occurrence === occurrence);
   const normalizedTitle = series.title.toLowerCase();
   const fallbackLogo = normalizedTitle.includes("expo")
-    ? "/events/bharat-electricity-solar-expo-new.png"
+    ? "/events/bharat-electricity-solar-storage-expo-logo.png"
     : normalizedTitle.includes("conclave")
       ? "/events/bharat-electricity-solar-storage-conclave.png"
       : "";
-  const logoUrl = series.logoUrl || fallbackLogo;
+  const isBharatExpo = normalizedTitle.includes("bharat electricity") && normalizedTitle.includes("expo");
+  const logoUrl = isBharatExpo ? fallbackLogo : (series.logoUrl || fallbackLogo);
   const isExpo = normalizedTitle.includes("expo");
   return (
     <motion.article
@@ -135,7 +136,7 @@ function EventSeriesCard({ series, occurrence }: { series: EventSeries; occurren
       className="overflow-hidden rounded-[1.75rem] border border-zinc-200 bg-white shadow-sm"
     >
       <div className="border-b border-zinc-200 p-6 sm:p-8">
-        {logoUrl && <div className="relative h-32 overflow-hidden rounded-xl bg-[#031124] sm:h-36"><Image src={logoUrl} alt={`${series.title} logo`} fill sizes="(min-width: 768px) 42vw, 100vw" className={cn("object-contain", isExpo ? "scale-[1.55]" : "scale-[1.28]")} /></div>}
+        {logoUrl && <div className="relative h-32 overflow-hidden rounded-xl bg-[#031124] sm:h-36"><Image src={logoUrl} alt={`${series.title} logo`} fill sizes="(min-width: 768px) 42vw, 100vw" className={cn("object-contain", isBharatExpo ? "p-4" : isExpo ? "scale-[1.55]" : "scale-[1.28]")} /></div>}
         <h2 className="mt-5 text-2xl font-black uppercase tracking-[-0.04em] text-zinc-950 sm:text-3xl">{series.title}</h2>
         <p className="mt-4 max-w-xl text-sm leading-relaxed text-zinc-600">{series.description}</p>
       </div>
@@ -254,7 +255,7 @@ export default function EnergdiveEventsPage() {
               <div className="relative h-60 overflow-hidden rounded-[1rem] sm:h-72 lg:h-80">
                 <AnimatePresence mode="wait">
                   <motion.div key={currentHeroItem.number} initial={{ opacity: 0, x: 28 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -28 }} transition={{ duration: 0.4 }} className="absolute inset-0">
-                    <Image src={currentHeroItem.logoUrl} alt={`${currentHeroItem.title} logo`} fill sizes="(min-width: 1024px) 32vw, 100vw" className={cn("object-contain", currentHeroItem.number === "02" ? "scale-[1.45]" : "scale-[1.18]")} />
+                    <Image src={currentHeroItem.logoUrl} alt={`${currentHeroItem.title} logo`} fill sizes="(min-width: 1024px) 32vw, 100vw" className={cn("object-contain", currentHeroItem.number === "02" ? "p-5" : "scale-[1.18]")} />
                   </motion.div>
                 </AnimatePresence>
               </div>
